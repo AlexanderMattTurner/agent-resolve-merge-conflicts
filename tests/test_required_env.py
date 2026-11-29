@@ -45,6 +45,8 @@ CASES = [
         ["RESOLVER_DIR", "PR", "GH_REPO", "PR_INPUT_DIR", "RESOLVER_SCRIPTS"],
     ),
     ("precommit-range-base.sh", ["GITHUB_REPOSITORY", "GITHUB_BASE_REF", "GH_TOKEN"]),
+    # merge-bot-arm.sh runs with the App's token, so a dropped var must fail loud
+    ("merge-bot-arm.sh", ["GH_REPO", "PR_NUMBER", "BOT_LOGIN", "EVENT_ACTION"]),
 ]
 
 # The resolver is rooted outside .github/scripts: the reusable workflow clones it
