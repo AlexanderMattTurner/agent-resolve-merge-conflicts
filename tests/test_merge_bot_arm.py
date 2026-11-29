@@ -262,4 +262,3 @@ def test_a_refused_arm_from_scratch_does_not_claim_auto_merge_was_switched_off(
     assert res.returncode == 1
     assert merges == [["--auto", "--merge"]]
     assert "now OFF" not in res.stdout
-
