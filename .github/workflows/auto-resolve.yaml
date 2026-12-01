@@ -747,7 +747,7 @@ jobs:
         # from the PR-HEAD checkout, and a head branch that predates them ignores
         # the input or cannot resolve the path, so uv never installs and every
         # rung of the resolver dies at the hook-tools step before any resolution.
-        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           enable-cache: true
           cache-dependency-glob: "uv.lock"
