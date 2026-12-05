@@ -205,9 +205,6 @@ function runLand(
       // before the membership read; ENTRY_STATE_ANSWER unset means "no entry
       // state", which pr_merge_queue_entry_is_unmergeable reads as not wedged.
       `if [[ "$*" == *mergeQueueEntry.state* ]]; then printf '%s\\n' "\${ENTRY_STATE_ANSWER:-}"; exit 0; fi\n` +
-      // The description read land upserts its verdicts into. Unset means an empty
-      // body, which is the default every other test here already assumed.
-      `if [[ "$*" == *"--json body"* ]]; then printf '%s\\n' "\${PR_BODY_ANSWER:-}"; exit 0; fi\n` +
       `if [[ "$*" == *dequeuePullRequest* ]]; then exit "\${DEQUEUE_RC:-0}"; fi\n` +
       // ISSUE_COMMENT_RC fails the post-merge finding's issue comment.
       `if [[ "$1 $2" == "issue comment" ]]; then exit "\${ISSUE_COMMENT_RC:-0}"; fi\n` +
@@ -639,11 +636,9 @@ for (const [name, resolve, expected] of [
   });
 }
 
-// The comment scrolls away, so the same verdict has to reach the description.
-// A path git merged cleanly and the resolution then wrote is invisible in the
-// ordinary PR diff — it reads as a base-side change — exactly as a modify/delete
-// outcome is, and the description is what the reviewer reads first.
-test("what the resolution changed beyond the conflict also reaches the PR DESCRIPTION", () => {
+// The verdicts live in the sticky comment and the caller's issue. The description
+// belongs to the pull request's author and its human reviewers, so land never edits it.
+test("a resolution with verdicts leaves the PR DESCRIPTION alone", () => {
   const fx = originFixture();
   const { bundleDir, mergeSha } = resolveAndBundle(fx, (dir) =>
     write(dir, {
@@ -651,55 +646,13 @@ test("what the resolution changed beyond the conflict also reaches the PR DESCRI
       "b.md": "the resolver reached outside the conflict\n",
     }),
   );
-  const { error, ghCalls } = runLand(fx.root, fx.origin, bundleDir);
+  const { error, ghCalls, comments } = runLand(fx.root, fx.origin, bundleDir);
   assert.equal(error, null);
   assert.equal(originTip(fx.origin), mergeSha);
-  const edit = ghCalls.find((c) => c.includes("--body-file"));
+  assert.ok(comments[0].includes("b.md"), comments[0]);
   assert.ok(
-    edit,
-    `the description was never rewritten: ${ghCalls.join(" | ")}`,
-  );
-  const body = readFileSync(edit.split("--body-file ")[1].trim(), "utf8");
-  assert.ok(body.includes("Changed beyond the conflict"), body);
-  assert.ok(body.includes("b.md"), body);
-});
-
-// This script runs again every time the PR conflicts again, so the description
-// write has to be an upsert. A bare append left the previous run's verdicts
-// standing beside the current ones, permanently — observed on PR #3908.
-test("a re-resolution REPLACES the previous verdicts in the description", () => {
-  const fx = originFixture();
-  const { bundleDir } = resolveAndBundle(fx, (dir) =>
-    write(dir, {
-      "a.md": "resolved: feature + main\n",
-      "b.md": "the resolver reached outside the conflict\n",
-    }),
-  );
-  // The body a previous run of this same script left behind.
-  const priorBody =
-    "## Lead\n\ntext\n\n---\n\n<!-- auto-resolve-verdicts -->\n" +
-    "**Changed beyond the conflict** (stale run):\n- old.md\n" +
-    "<!-- /auto-resolve-verdicts -->";
-  const { error, ghCalls } = runLand(fx.root, fx.origin, bundleDir, {
-    PR_BODY_ANSWER: priorBody,
-  });
-  assert.equal(error, null);
-  const edit = ghCalls.find((c) => c.includes("--body-file"));
-  assert.ok(
-    edit,
-    `the description was never rewritten: ${ghCalls.join(" | ")}`,
-  );
-  const body = readFileSync(edit.split("--body-file ")[1].trim(), "utf8");
-  assert.equal(
-    body.split("<!-- auto-resolve-verdicts -->").length - 1,
-    1,
-    `the verdicts region was duplicated rather than replaced:\n${body}`,
-  );
-  assert.ok(!body.includes("old.md"), `the stale verdicts survived:\n${body}`);
-  assert.ok(body.includes("b.md"), body);
-  assert.ok(
-    body.startsWith("## Lead\n\ntext"),
-    `the author's body was lost:\n${body}`,
+    !ghCalls.some((c) => c.includes("--body")),
+    `the description was edited: ${ghCalls.join(" | ")}`,
   );
 });
 
@@ -1808,7 +1761,7 @@ test("a landed neither-side line is named and held back from auto-merge", () => 
 
 // The other sidecar land cannot re-derive, so a record it cannot read must still
 // hold the PR. A skip would leave auto-merge armed over lines nobody read, and a
-// verbatim quote would let the record close the description's marked region.
+// verbatim quote would put the record's raw text in a privileged comment.
 // The final record carries no newline, which is also the truncation case.
 test("an unreadable neither-side record still holds the PR back", () => {
   const fx = originFixture();
@@ -1875,8 +1828,7 @@ test("a contradictory merge lands, is named, and loses auto-merge", () => {
 
 // A kind this script does not know, and a detail that does not match its kind's
 // grammar, are the two ways this sidecar fails open. Both must hold the PR and
-// neither may reach the comment verbatim: the detail below would close the
-// description's marked region.
+// neither may reach the comment verbatim.
 test("an unreadable contradiction record still holds the PR back", () => {
   const fx = originFixture();
   const { bundleDir } = resolveAndBundle(fx, (dir) =>
