@@ -5,16 +5,23 @@ whether the in-flight tool call is a self-repair edit on a hook file.
 
 Reads the PreToolUse JSON from stdin and prints two lines: tool_name,
 then the absolute file path (or an empty line if none). safe-launch reads
-those by position, so a value holding a newline would shift the field
+those by position, so a value holding a newline would shift the fields
 below it: a payload naming ".claude/hooks/x\\nBash" could hand safe-launch
-a tool name its own payload never had. Such a value is refused here. On
-any parse failure, prints nothing so safe-launch falls through to the
+a tool name its own payload never had, and a Write to
+".claude/hooks/x\\n/../../../target" would hand safe-launch the hook-dir
+half as the path. Such a value, or one that is not a string, prints
+nothing here. On any parse failure, or if the parsed JSON is not an
+object, it also prints nothing, so safe-launch falls through to the
 fail-safe "ask" default.
 """
 
 import json
 import os
 import sys
+
+
+def _string(value: object) -> str:
+    return value if isinstance(value, str) else ""
 
 
 def main() -> None:
@@ -37,8 +44,7 @@ def main() -> None:
     if not path and name == "MultiEdit":
         edits = tool_input.get("edits")
         if isinstance(edits, list) and edits and isinstance(edits[0], dict):
-            first = edits[0].get("file_path")
-            path = first if isinstance(first, str) else ""
+            path = _string(edits[0].get("file_path"))
     if path and not os.path.isabs(path):
         path = os.path.join(project_dir, path)
     # A newline or carriage return embedded in either value can't name a real
