@@ -15,6 +15,17 @@ tag (`v1`) to the same commit, and folds the pending fragments into a new dated
 
 ## Unreleased
 
+## [1.48.5] - 2026-12-06
+
+- fix(land): stop writing resolution verdicts into the PR description
+- build(deps): Bump the github-actions group across 3 directories with 3 updates (#246)
+- style(tests): drop the trailing blank line the end-of-file hook rewrites
+- docs(ci): state the merge-bot App's permissions in the workflow header
+- test(ci): cover merge-bot-arm.sh
+- fix(ci): pin merge-bot's checkout to this repo's actions/checkout SHA
+- ci(merge-bot): land PRs as a GitHub App so merge commits carry +0000
+- chore(release): pin the caller and README at v1.48.4 [skip ci]
+
 ## [1.48.4] - 2026-11-22
 
 - fix(claude-run): keep the stop annotation to one line naming GitHub's message
