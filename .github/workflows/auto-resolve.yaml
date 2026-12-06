@@ -165,7 +165,7 @@ on:
         default: ""
         type: string
       post-merge-finding-issue:
-        description: "Issue number in the CALLING repository where each post-merge check finding on a PUSHED resolution is repeated. The finding's only other surfaces are the pull request's sticky comment and the marked region of its description, which nobody watching the repository as a whole reads, an abandoned draft hides, and which blame the pull request for a failure that may be the base branch's or the runner's. One comment per finding. It opens with a hidden marker line, `<!-- auto-resolve-post-merge-finding pr=N head=SHA -->`, so a caller can aggregate the comments without parsing prose. Empty posts nothing beyond the PR comment."
+        description: "Issue number in the CALLING repository where each post-merge check finding on a PUSHED resolution is repeated. The finding's only other surface is the pull request's sticky comment, which nobody watching the repository as a whole reads, an abandoned draft hides, and which blame the pull request for a failure that may be the base branch's or the runner's. One comment per finding. It opens with a hidden marker line, `<!-- auto-resolve-post-merge-finding pr=N head=SHA -->`, so a caller can aggregate the comments without parsing prose. Empty posts nothing beyond the PR comment."
         required: false
         default: ""
         type: string

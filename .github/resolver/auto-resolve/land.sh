@@ -27,12 +27,6 @@ source "$_SCRIPT_DIR/../lib/auto-resolve-attempt.bash"
 # shellcheck source=.github/resolver/lib/step-output.bash
 source "$_SCRIPT_DIR/../lib/step-output.bash"
 
-# The description region this script owns. Invisible in the rendered body, and
-# what makes a re-resolution replace the previous run's verdicts instead of
-# stacking a second copy below them.
-RESOLUTION_MARKER="<!-- auto-resolve-verdicts -->"
-RESOLUTION_END_MARKER="<!-- /auto-resolve-verdicts -->"
-
 : "${HEAD_REF:?HEAD_REF required}"
 : "${BASE_REF:?BASE_REF required}"
 : "${PR:?PR required}"
@@ -802,8 +796,7 @@ fi
 # read_range_report SIDECAR REGEX WHAT PREFIX OUT — append one rendered bullet per
 # record of SIDECAR to the array named OUT. These are the range sidecars `land` cannot
 # re-derive, so neither may fail open: both fields are checked against the shapes
-# bundle.py writes, because both are spliced into a privileged PR comment and into
-# the description's marked region, which a forged end marker would truncate. An
+# bundle.py writes, because both are spliced into a privileged PR comment. An
 # unparsable record is REPORTED, never skipped, and `|| [[ -n "$record" ]]` reads a
 # final line that carries no newline. One home for the parse, so a hardening fix
 # lands once instead of in two copies where the missed one fails open.
@@ -866,8 +859,7 @@ declare -A _CONTRADICTION_PREFIX=(
 # SIDECAR to the array named OUT. Three fields: path, kind, detail. `land` cannot
 # re-derive any of them, so none may fail open: the kind has to be one this script
 # knows and the detail has to match that kind's grammar, because both are spliced
-# into a privileged PR comment and into the description's marked region, which a
-# forged end marker would truncate. An unparsable record is REPORTED, never
+# into a privileged PR comment. An unparsable record is REPORTED, never
 # skipped, and `|| [[ -n "$record" ]]` reads a final line that carries no newline.
 read_contradiction_report() {
   local sidecar="$1"
@@ -1183,31 +1175,11 @@ fi
 
 pr_status_comment_set "$PR" "${body}${base_moved_note}${fork_note}${protected_note}${declined_note}${seam_note}${deleted_note}${unverified_note}${hook_note}${post_merge_note}${slow_run_note}${modify_delete_note}${dropped_edit_note}${outside_note}${widened_note}${outside_span_note}${neither_side_note}${contradiction_note}"
 
-# Also appended to the PR description, since a comment scrolls away. Best-effort — a failure here must not red an already-pushed resolution — but loud. A cleanly-merged path the resolution wrote is invisible in the same way a modify/delete outcome is, so it belongs in the description too.
-if [[ -n "${declined_note}${seam_note}${deleted_note}${unverified_note}${hook_note}${post_merge_note}${slow_run_note}${modify_delete_note}${dropped_edit_note}${outside_note}${widened_note}${outside_span_note}${neither_side_note}${contradiction_note}" ]]; then
-  body_file="$(mktemp)"
-  if gh pr view "$PR" --json body --jq .body >"$body_file" 2>/dev/null; then
-    # Upserted into a marked region, never appended: this script runs again every
-    # time the PR conflicts again, and a bare append leaves the previous run's
-    # verdicts standing beside the current ones.
-    note_file="$(mktemp)"
-    printf '%s\n' "${declined_note}${seam_note}${deleted_note}${unverified_note}${hook_note}${post_merge_note}${slow_run_note}${modify_delete_note}${dropped_edit_note}${outside_note}${widened_note}${outside_span_note}${neither_side_note}${contradiction_note}" >"$note_file"
-    spliced="$(mktemp)"
-    python3 "$_SCRIPT_DIR/../pr/body_region.py" "$body_file" "$note_file" \
-      "$RESOLUTION_MARKER" "$RESOLUTION_END_MARKER" >"$spliced"
-    mv "$spliced" "$body_file"
-    gh pr edit "$PR" --body-file "$body_file" ||
-      echo "::warning::could not append the resolution's verdicts to PR #${PR}'s description; they are in the comment above." # echo-fallback-ok: a GitHub warning annotation on stdout, not a value; the resolution is already pushed and the verdicts are in the comment
-  else
-    echo "::warning::could not read PR #${PR}'s description to append the resolution's verdicts; they are in the comment above."
-  fi
-fi
-
 # The post-merge check's finding, repeated on the issue the caller named. The sticky
-# comment and the description region above are per pull request, so a finding there
+# comment above is per pull request, so a finding there
 # reaches nobody watching the repository as a whole, and an abandoned draft hides it.
 # The marker line is the contract a caller aggregates on, so it carries no prose.
-# Best-effort like the description edit: the resolution is already pushed.
+# Best-effort: the resolution is already pushed.
 post_merge_issue="${AUTO_RESOLVE_POST_MERGE_ISSUE:-}"
 if [[ -n "$post_merge_issue" && -n "$post_merge_note" ]]; then
   finding_file="$(mktemp)"
