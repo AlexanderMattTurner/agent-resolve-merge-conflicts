@@ -15,6 +15,23 @@ tag (`v1`) to the same commit, and folds the pending fragments into a new dated
 
 ## Unreleased
 
+## [1.48.6] - 2026-12-12
+
+- style: apply Ruff formatting to the worktree diagnostic
+- test: require the released run to match the handoff
+- fix: honor explicit releases of the latest handoff after backoff
+- test: route legacy reservations and ambiguous deletions as normal conflicts
+- test: simulate failed parent worktree removal
+- fix: preserve the parent verdict when cleanup fails
+- test: drop reservation-only handoff cases
+- test: retire reservation-only landing scenarios
+- ci: remove reservation outputs from the resolver workflow
+- refactor: report only unmergeable inputs in early handoff
+- refactor: drop the obsolete reservation record
+- refactor: remove the reserved path landing protocol
+- fix: route text conflicts without filename reservations
+- chore(release): pin the caller and README at v1.48.5 [skip ci]
+
 ## [1.48.5] - 2026-12-06
 
 - fix(land): stop writing resolution verdicts into the PR description
