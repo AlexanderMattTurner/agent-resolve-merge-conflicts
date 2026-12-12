@@ -1684,48 +1684,6 @@ test("a generated region its generator CAN derive never reaches the deferred set
   assert.equal(outputs.conflict_list, "docs.md");
 });
 
-test("a hand-resolved file whose only conflict is a generated region is regenerated, not handed to a human", () => {
-  // The caller declares `gen.yaml` hand-resolved because a generator splices ONE  // allow-workflow-ref: a fixture file this test writes, not a workflow
-  // region into an otherwise hand-written file. The region pass owns that
-  // region, so it clears the file's only conflict and no human is needed. The
-  // hand-resolved arm is for what the region pass CANNOT clear.
-  const work = fixtureRegionConflict(
-    "from pathlib import Path\n" +
-      "doc = Path('gen.yaml').read_text(encoding='utf-8').splitlines()\n" +
-      "start = doc.index('# BEGIN GENERATED: widgets (gen.py)')\n" +
-      "stop = doc.index('# END GENERATED: widgets')\n" +
-      "Path('gen.yaml').write_text(\n" +
-      "    '\\n'.join(doc[: start + 1] + [\"widgets: 'a|b|c'\"] + doc[stop:]) + '\\n',\n" +
-      "    encoding='utf-8',\n" +
-      ")\n",
-    "gen.yaml",
-  );
-  // The caller's own CLI declares the list: `--owned` answers the ownership
-  // question (nothing here), and `--owned --hand-resolved` adds the
-  // `path<TAB>reason` line prepare reads.
-  const resolver = join(work, ".hand-resolved-query.mjs");
-  writeFileSync(
-    resolver,
-    `if (!process.argv.includes("--owned")) process.exit(0);\n` +
-      `if (process.argv.includes("--hand-resolved")) {\n` +
-      `  process.stdout.write(\n` +
-      `    "gen.yaml\\ta generator splices a region into this otherwise hand-written file\\n",\n` +
-      `  );\n` +
-      `}\n`,
-  );
-  const { outputs, stdout, error } = runPrepare(work, {
-    AUTO_RESOLVE_MARKED_REGIONS: "true",
-    AUTO_RESOLVE_RESOLVER_MJS: resolver,
-  });
-
-  assert.equal(error, null, error?.stderr);
-  // The declaration REACHED prepare, so an empty `unresolvable` below is the
-  // region pass clearing the file, not a stub that declared nothing.
-  assert.match(stdout, /declares 1 hand-resolved output/);
-  assert.equal(outputs.unresolvable ?? "", "");
-  assert.equal(outputs.conflict_list, "docs.md");
-});
-
 // A repo whose `main` DELETES a generated region whole, markers included, while
 // `feature` adds a line inside it. Git merges both marker deletions cleanly, so
 // the conflict it writes carries no marker of its own — the shape a human had to
@@ -1782,30 +1740,12 @@ function fixtureDeletedRegionConflict() {
   return work;
 }
 
-test("a hand-resolved file whose region the base branch deleted is cleared by taking the deletion", () => {
-  // The region is GONE on the base branch, so re-deriving it would put back a
-  // block nothing owns. The removal is the resolution, and the region pass
-  // stages it — so no human is asked for a file the caller reserved.
+test("a generated region the base deleted stays deleted", () => {
   const work = fixtureDeletedRegionConflict();
-  const resolver = join(work, ".hand-resolved-query.mjs");
-  writeFileSync(
-    resolver,
-    `if (!process.argv.includes("--owned")) process.exit(0);\n` +
-      `if (process.argv.includes("--hand-resolved")) {\n` +
-      `  process.stdout.write(\n` +
-      `    "gen.yaml\\ta generator splices a region into this otherwise hand-written file\\n",\n` +
-      `  );\n` +
-      `}\n`,
-  );
-  const { outputs, stdout, error } = runPrepare(work, {
+  const { outputs, error } = runPrepare(work, {
     AUTO_RESOLVE_MARKED_REGIONS: "true",
-    AUTO_RESOLVE_RESOLVER_MJS: resolver,
   });
-
   assert.equal(error, null, error?.stderr);
-  // The declaration REACHED prepare, so an empty `unresolvable` below is the
-  // region pass clearing the file, not a stub that declared nothing.
-  assert.match(stdout, /declares 1 hand-resolved output/);
   assert.equal(outputs.unresolvable ?? "", "");
   assert.equal(outputs.deferred_regen ?? "", "");
   assert.equal(outputs.conflict_list, "docs.md");
@@ -1815,91 +1755,21 @@ test("a hand-resolved file whose region the base branch deleted is cleared by ta
   );
 });
 
-// A conflict in a file the caller reserves, with NO generated region in it, so
-// the region pass cannot clear it and the hand-resolved arm is what answers.
-// `extra` adds a second ordinary conflict, which is what decides whether prepare
-// aborts on the reserved path alone or falls through with other work to do.
-function fixtureReservedTextConflict({ extra = false } = {}) {
-  const root = scratch();
-  const origin = join(root, "owner", "repo.git");
-  const work = join(root, "work");
-  git(root, "init", "--bare", "-q", origin);
-  git(root, "clone", "-q", origin, work);
-  git(work, "config", "user.email", "t@t");
-  git(work, "config", "user.name", "t");
-
-  const files = extra ? ["reserved.yaml", "docs.md"] : ["reserved.yaml"];
-  for (const f of files) writeFileSync(join(work, f), "base\n");
-  git(work, "add", "-A");
-  git(work, "commit", "-q", "-m", "base");
-  git(work, "branch", "-M", "main");
-  git(work, "push", "-q", "origin", "main");
-
-  git(work, "checkout", "-q", "-b", "feature");
-  for (const f of files) writeFileSync(join(work, f), "feature side\n");
-  git(work, "commit", "-q", "-am", "feature");
-  git(work, "push", "-q", "origin", "feature");
-
-  git(work, "checkout", "-q", "main");
-  for (const f of files) writeFileSync(join(work, f), "main side\n");
-  git(work, "commit", "-q", "-am", "main change");
-  git(work, "push", "-q", "origin", "main");
-
-  git(work, "checkout", "-q", "feature");
-  return work;
-}
-
-// The caller's CLI, declaring `reserved.yaml` with the reason both consumers quote.  // allow-workflow-ref: a fixture file this test writes, not a workflow
-const RESERVED_REASON =
-  "a generator splices a region into this hand-written file";
-function reservedResolverMjs(work) {
-  const resolver = join(work, ".reserved-query.mjs");
+test("a legacy reservation cannot exclude a text conflict", () => {
+  const work = fixtureConflictingOn("mixed.yaml");
+  const resolver = join(work, ".legacy-query.mjs");
   writeFileSync(
     resolver,
-    `if (!process.argv.includes("--owned")) process.exit(0);\n` +
-      `if (process.argv.includes("--hand-resolved")) {\n` +
-      `  process.stdout.write("reserved.yaml\\t${RESERVED_REASON}\\n");\n` +
-      `}\n`,
+    'if (process.argv.includes("--hand-resolved")) console.log("mixed.yaml\\tprose");\n',
   );
-  return resolver;
-}
-
-// prepare is the PRODUCER of the `path<TAB>reason` record that handoff.sh renders
-// and bundle.py carries to land's revert refusal. Both consumers' own tests write
-// that file themselves, so without these two cases a renamed output key or a
-// missed call site ships green.
-test("a reserved path alone records its reason for the handoff to read", () => {
-  const work = fixtureReservedTextConflict();
   const { outputs, error } = runPrepare(work, {
-    AUTO_RESOLVE_RESOLVER_MJS: reservedResolverMjs(work),
+    AUTO_RESOLVE_RESOLVER_MJS: resolver,
   });
 
   assert.equal(error, null, error?.stderr);
-  // Nothing else to do, so prepare stops here and handoff.sh is the next step.
-  assert.equal(outputs.needs_llm, "false");
-  assert.equal(outputs.needs_commit, "false");
-  assert.equal(outputs.unresolvable, "reserved.yaml");
-  assert.equal(
-    readFileSync(outputs.hand_resolved_file, "utf8"),
-    `reserved.yaml\t${RESERVED_REASON}\n`,
-  );
-});
-
-test("a reserved path beside other work records its reason for land to read", () => {
-  const work = fixtureReservedTextConflict({ extra: true });
-  const { outputs, error } = runPrepare(work, {
-    AUTO_RESOLVE_RESOLVER_MJS: reservedResolverMjs(work),
-  });
-
-  assert.equal(error, null, error?.stderr);
-  // The other conflict still goes to the model, so this run reaches the end of
-  // the script — the SECOND call site, which the abort above never exercises.
-  assert.equal(outputs.conflict_list, "docs.md");
-  assert.equal(outputs.unresolvable, "reserved.yaml");
-  assert.equal(
-    readFileSync(outputs.hand_resolved_file, "utf8"),
-    `reserved.yaml\t${RESERVED_REASON}\n`,
-  );
+  assert.equal(outputs.needs_llm, "true");
+  assert.equal(outputs.conflict_list, "mixed.yaml");
+  assert.equal(outputs.unresolvable, "");
 });
 
 // A recognized lockfile that AUTO-MERGED CLEANLY, with no manifest to regenerate
@@ -2274,12 +2144,10 @@ test("a pinned base-sha that is malformed or on no branch is refused before any 
 });
 
 // The caller's CLI declaring PATH with a deletion policy of KIND: owned, as
-// every rule's output is, and named by `--owned --deletion-wins`. HAND_RESOLVED,
-// when set, is the reason `--hand-resolved` also gives for it.
-function deletionWinsResolverMjs(work, path, kind, handResolved = "") {
+// every rule's output is, and named by `--owned --deletion-wins`.
+function deletionWinsResolverMjs(work, path, kind) {
   const answers = {
     "--deletion-wins": `${path}\t${kind}\n`,
-    "--hand-resolved": handResolved && `${path}\t${handResolved}\n`,
   };
   const resolver = join(work, ".deletion-wins-query.mjs");
   writeFileSync(
@@ -2333,41 +2201,6 @@ test("a generated path the PR deleted that nothing ignores is left to the genera
   assert.notEqual(git(work, "ls-files", "-u", "--", MANIFEST), "");
 });
 
-for (const [name, setup, reason] of [
-  [
-    "the caller also declares it hand-resolved",
-    (work) => ignoreOnHead(work, "plugin/dist/"),
-    /the caller also declares it hand-resolved \(prose\)/,
-  ],
-  [
-    "the PR renamed it",
-    (work) => {
-      git(work, "checkout", "-q", "HEAD~1", "--", MANIFEST);
-      git(work, "mv", MANIFEST, `${MANIFEST}.old`);
-      git(work, "commit", "-q", "-m", "rename it");
-    },
-    /a side renamed this release-owned file/,
-  ],
-]) {
-  test(`a declared path goes to a human when ${name}`, () => {
-    const work = fixtureModifyDelete(MANIFEST);
-    setup(work);
-    const { outputs, error } = runPrepare(work, {
-      AUTO_RESOLVE_RESOLVER_MJS: deletionWinsResolverMjs(
-        work,
-        MANIFEST,
-        "release",
-        name.includes("hand-resolved") ? "prose" : "",
-      ),
-    });
-
-    assert.equal(error, null, error?.stderr);
-    assert.equal(outputs.needs_commit, "false");
-    assert.equal(outputs.unresolvable, MANIFEST);
-    assert.match(readFileSync(outputs.hand_resolved_file, "utf8"), reason);
-  });
-}
-
 test("a generated path both sides rewrote is left to its generator, not taken from the base", () => {
   const work = fixtureConflictingOn(MANIFEST);
   const { error } = runPrepare(work, {
@@ -2398,7 +2231,7 @@ test("a release path git line-merged cleanly still takes the base's bytes whole"
   assert.equal(git(work, "show", `:${MANIFEST}`), "a\nb\nc\nD\n");
 });
 
-test("a release path the BASE deleted and the PR rewrote goes to a human, and nothing is pushed", () => {
+test("a release path deleted on the base gets a modify/delete verdict", () => {
   const work = fixtureModifyDelete(MANIFEST, { deleteOn: "main" });
   const { outputs, error } = runPrepare(work, {
     AUTO_RESOLVE_RESOLVER_MJS: deletionWinsResolverMjs(
@@ -2409,13 +2242,10 @@ test("a release path the BASE deleted and the PR rewrote goes to a human, and no
   });
 
   assert.equal(error, null, error?.stderr);
-  assert.equal(outputs.needs_llm, "false");
-  assert.equal(outputs.needs_commit, "false");
-  assert.equal(outputs.unresolvable, MANIFEST);
-  assert.match(
-    readFileSync(outputs.hand_resolved_file, "utf8"),
-    /^plugin\/dist\/hooks\/hook-binaries\.sha256\t.*the base deleted this release-owned file/,
-  );
+  assert.equal(outputs.needs_llm, "true");
+  assert.equal(outputs.modify_delete, MANIFEST);
+  assert.equal(outputs.conflict_list, MANIFEST);
+  assert.equal(outputs.unresolvable, "");
 });
 
 test("a release path both sides rewrote takes the base's bytes whole, never a merge of the two", () => {
