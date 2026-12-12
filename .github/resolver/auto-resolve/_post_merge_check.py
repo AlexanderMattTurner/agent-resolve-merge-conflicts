@@ -286,12 +286,10 @@ def _fails_on_its_own(argv: list[str], sha: str, timeout: float) -> ParentRun:
     # `UV_NO_SYNC` rides with the reuse. Without it the parent's `uv run` syncs
     # the shared environment against the scratch worktree and re-points the
     # editable install at a directory this function then deletes.
-    env = (
-        None
-        if shared is None
-        else {**os.environ, "UV_PROJECT_ENVIRONMENT": shared, "UV_NO_SYNC": "1"}
-    )
-    with tempfile.TemporaryDirectory() as scratch:
+    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+    if shared is not None:
+        env.update(UV_PROJECT_ENVIRONMENT=shared, UV_NO_SYNC="1")
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as scratch:
         tree = str(Path(scratch) / "parent")
         git("worktree", "add", "--detach", tree, sha)
         try:
@@ -305,7 +303,10 @@ def _fails_on_its_own(argv: list[str], sha: str, timeout: float) -> ParentRun:
             # refusal ready to publish, so this parent simply says nothing.
             return _SILENT
         finally:
-            git("worktree", "remove", "--force", tree)
+            if git_status("worktree", "remove", "--force", tree):
+                print(
+                    "::warning::Could not remove the parent check's scratch worktree."
+                )
     if crashed:
         return _SILENT
     return ParentRun(

@@ -464,32 +464,6 @@ dropped_change() {
   return 1
 }
 
-# The paths the CALLER reserves, `path<TAB>reason`, read HERE because keeping the
-# head's content at one reverts a landed commit exactly as a decline does, and the
-# refusal that catches that runs next. An unparsable record is REPORTED, and a
-# backtick is refused: both fields are caller-supplied and reach the marked region.
-declare -A reserved_reason=()
-if [[ -f "${BUNDLE_DIR}/hand-resolved" ]]; then
-  while IFS= read -r record || [[ -n "$record" ]]; do
-    [[ -n "$record" ]] || continue
-    rr_path="${record%%$'\t'*}"
-    rr_reason="${record#*$'\t'}"
-    if [[ -z "$rr_path" ]] || [[ "$rr_path" == *'`'* ]]; then
-      echo "::warning::the bundle reported a reserved path this job cannot parse (${record@Q}); read the whole merge-resolution delta."
-      continue
-    fi
-    # The PATH decides refusability, and the REASON never does: dropping the
-    # record takes the path out of revert_candidates below, which is the refusal
-    # this parse exists to feed. A backtick is ordinary caller prose, so it is
-    # stripped from the reason rather than costing the path its gate.
-    if [[ "$record" != *$'\t'* ]] || [[ -z "$rr_reason" ]]; then
-      echo "::warning::the bundle reported no reason for reserved path ${rr_path@Q}; reporting the reservation without one."
-      rr_reason="the caller recorded no reason"
-    fi
-    reserved_reason["$rr_path"]="${rr_reason//\`/}"
-  done <"${BUNDLE_DIR}/hand-resolved"
-fi
-
 revert_paths=()
 revert_detail=""
 revert_candidates=()
@@ -498,9 +472,6 @@ if [[ -f "${BUNDLE_DIR}/declined" ]]; then
     [[ -n "$f" ]] && revert_candidates+=("$f")
   done <"${BUNDLE_DIR}/declined"
 fi
-# A reserved path keeps the head's content for a third reason, and reverts the same
-# way: without this the INVARIANT above stops holding for that whole class.
-for f in "${!reserved_reason[@]}"; do revert_candidates+=("$f"); done
 # A generated file a failed generator left at the head's content, for the same reason.
 if [[ -f "${BUNDLE_DIR}/regen-left" ]]; then
   while IFS= read -r f; do
@@ -670,15 +641,6 @@ if [[ -f "${BUNDLE_DIR}/dangling" ]]; then
     dn_lines+=("\`${f}\` — the resolver honoured its deletion, but \`${caller}\` still names it and merged cleanly, so nothing moved it; point that caller at whatever replaced \`${f}\` before merging")
   done <"${BUNDLE_DIR}/dangling"
 fi
-# The paths the CALLER reserves, which prepare.sh refused before any model read
-# them. Same consequence as a decline and the same confirmation, so they join the
-# same list — each carrying the caller's own reason rather than this job's guess
-# at one (agent-glovebox#6104, agent-glovebox#6122).
-for f in "${!reserved_reason[@]}"; do
-  kept_head_at "$f" || continue
-  dn_lines+=("\`${f}\` — this repository declares this output hand-resolved (${reserved_reason["$f"]}), so no model resolved it; $(kept_clause "$f")")
-  dn_paths+=("$f")
-done
 # The generated files this run's generator failed on. bundle.py lands the rest only
 # when a required check re-derives each one, so the bullet says that check stays red.
 regen_note=""

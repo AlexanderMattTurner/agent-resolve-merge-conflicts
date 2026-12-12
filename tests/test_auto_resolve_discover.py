@@ -733,6 +733,23 @@ def test_a_handed_off_head_is_held_whatever_the_floor_and_ttl_say(
         assert "Skipping PR(s) [1]" in res.stdout
 
 
+@pytest.mark.parametrize(
+    ("run", "released", "expected"),
+    [("current", "current", True), ("current", "old", False), ("", "", False)],
+)
+def test_only_the_matching_run_releases_a_handoff(run, released, expected):
+    context = discover.HANDOFF_MARK
+    stamp = "2026-12-12T01:00:00Z"
+    mark = {"context": context, "created_at": stamp, "target_url": run}
+    release = {
+        "context": context + discover.RELEASED_SUFFIX,
+        "created_at": "2026-12-12T13:00:00Z",
+        "target_url": released,
+    }
+    verdict = discover._iso_to_epoch(stamp)
+    assert discover._released_handoff([release, mark], context, verdict) is expected
+
+
 def test_a_resolver_change_DURING_the_run_still_retires_the_stale_verdict(tmp_path):
     """The workflow stages the resolver, marks the attempt, spends the whole run,
     THEN writes the handoff — so a resolver change mid-run lands before the
