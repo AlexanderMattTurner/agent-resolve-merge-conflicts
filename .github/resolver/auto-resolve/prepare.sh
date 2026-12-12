@@ -112,13 +112,6 @@ resolver_mjs="${AUTO_RESOLVE_RESOLVER_MJS:-}"
 # bundle's self-review leaves the resolution unverified. NODE_PATH aims those CJS lookups
 # at the merged worktree instead, ahead of whatever a caller's setup already put there.
 owned_file=""
-# path -> the caller's own reason. Empty for a caller that declares none.
-declare -A hand_resolved=()
-# The subset of those the partition below actually refuses, with the same reason.
-# Written out as a record every later reader takes its wording from, so no other
-# step re-derives WHY a path was refused and none of them can say something else
-# (agent-glovebox#6104).
-declare -A hand_refused=()
 pre_pass="${AUTO_RESOLVE_PRE_PASS:-}"
 post_merge_check="${AUTO_RESOLVE_POST_MERGE_CHECK:-}"
 pre_pass_argv=()
@@ -185,45 +178,14 @@ if [[ -n "$resolver_mjs" ]]; then
     echo "This step refuses to route or partition instead." >&2
     exit 1
   }
-  # Outputs a generator splices a REGION into: the prose is hand-written and the
-  # region is derived, so a hand-resolved path still holding markers after the
-  # region pass goes to a human with the caller's reason (agent-glovebox#6000).
-  # `path<TAB>reason`; the TAB is what keeps an older caller safe, since its
-  # answer to an unknown flag is the plain owned list and carries none.
-  while IFS=$'\t' read -r hr_path hr_reason; do
-    [[ -n "$hr_path" && -n "$hr_reason" ]] && hand_resolved["$hr_path"]="$hr_reason"
-  done < <(node "$resolver_mjs" --owned --hand-resolved ||
-    echo "::warning::'node ${resolver_mjs} --owned --hand-resolved' failed, so no hand-resolved output is declared and a conflict in one may reach a model. An older caller that does not know the flag prints its plain owned list, which carries no tab and declares nothing — that case is expected." >&2)
-  if [[ ${#hand_resolved[@]} -gt 0 ]]; then
-    echo "The caller declares ${#hand_resolved[@]} hand-resolved output(s); a conflict in one of them is not a shard's to write."
-  fi
 fi
-
-# write_hand_resolved_record — the paths this run refused because the CALLER
-# declares them hand-resolved, each with the caller's own reason, as
-# `path<TAB>reason` in a file the later steps read. A path is refused for one of
-# two unrelated reasons — this list, or `-merge`/binary — and every reader that
-# tells a human what happened has to tell them apart. The file, never a step
-# output holding the text: a reason is caller-supplied, and a heredoc-framed
-# multi-line output would let it close the frame and write other outputs.
-write_hand_resolved_record() {
-  local record f
-  [[ ${#hand_refused[@]} -gt 0 ]] || return 0
-  record="$(mktemp)"
-  for f in "${!hand_refused[@]}"; do
-    printf '%s\t%s\n' "$f" "${hand_refused["$f"]}"
-  done >"$record"
-  echo "hand_resolved_file=${record}" >>"$out"
-}
 
 # A generated or release-owned path BOTH sides changed, which the caller's own
 # rules decide (_deletion_wins.py states each answer). Before every other pass,
 # and on a clean merge too: git line-merges a manifest whose sides touched
-# different lines, and that is a hand merge nobody asked for. A path one of
-# these hands to a human ends the run, pushing nothing.
+# different lines. Leave decisions without a deterministic answer to normal routing.
 decide_deletion_wins_paths() {
   local declared decisions path action reason
-  local -a human=()
   [[ -n "$resolver_mjs" ]] || return 0
   declared="$(mktemp)"
   decisions="$(mktemp)"
@@ -237,17 +199,11 @@ decide_deletion_wins_paths() {
     exit 1
   }
   while IFS= read -r -d '' path && IFS= read -r -d '' action && IFS= read -r -d '' reason; do
-    # Declared twice, with two answers: its ownership is ambiguous.
-    if [[ -n "${hand_resolved["$path"]:-}" ]]; then
-      action=human
-      reason="the caller also declares it hand-resolved (${hand_resolved["$path"]})"
-    fi
     case "$action" in
     delete) git rm -q -f -- ":(literal)${path}" ;;
     take-base) git checkout "$base_ref_name" -- ":(literal)${path}" ;;
     human)
-      hand_refused["$path"]="declared generated or release-owned by the caller's regen rules, and ${reason}. No other conflict in this merge is resolved until a human settles it"
-      human+=("$path")
+      echo "No automatic deletion decision for '${path}': ${reason}. Continuing normal merge routing."
       continue
       ;;
     *)
@@ -258,15 +214,6 @@ decide_deletion_wins_paths() {
     echo "Resolved '${path}' by its declaration (${action}): ${reason}."
   done <"$decisions"
   rm -f "$declared" "$decisions"
-  [[ ${#human[@]} -gt 0 ]] || return 0
-  echo "Declared path(s) '${human[*]}' need a human's decision — handing off the whole merge rather than pushing one that keeps either side there."
-  {
-    echo "needs_llm=false"
-    echo "needs_commit=false"
-    echo "unresolvable=${human[*]}"
-  } >>"$out"
-  write_hand_resolved_record
-  exit 0
 }
 decide_deletion_wins_paths
 
@@ -551,10 +498,6 @@ decide_one_sided_paths() {
   # routing away before it runs.
   declare -A guarded=()
   for f in "${builtin_deferred[@]}" "${builtin_refused[@]}"; do guarded["$f"]=1; done
-  # A hand-resolved output is an artifact by the same argument: its regions are
-  # derived, so honouring a deletion here would take the routing away before the
-  # partition can decline it with the caller's reason.
-  for f in "${!hand_resolved[@]}"; do guarded["$f"]=1; done
   load_path_facts . "$owned_file" "${unresolved[@]}" || return 0
   for f in "${unresolved[@]}"; do
     [[ -z "${guarded["$f"]:-}" ]] || continue
@@ -664,14 +607,6 @@ for f in "${conflicts[@]}"; do
     else
       deferred_regen+=("$f")
     fi
-  elif [[ -n "${hand_resolved["$f"]:-}" ]]; then
-    # AFTER the generated-region arm above, so a file whose every hunk sits in a
-    # region its generator owns is still re-derived. Reaching here means the
-    # region pass could not clear this file's markers, so what remains is the
-    # hand-written half.
-    echo "Conflict '${f}' is on the caller's hand-resolved list (${hand_resolved["$f"]}), so no model resolves it."
-    hand_refused["$f"]="${hand_resolved["$f"]}"
-    unresolvable+=("$f")
   elif has_fact "$f" unmergeable; then
     unresolvable+=("$f")
   elif has_fact "$f" both_deleted; then
@@ -716,7 +651,6 @@ if [[ ${#unresolvable[@]} -gt 0 ]]; then
       echo "needs_commit=false"
       echo "unresolvable=${unresolvable[*]}"
     } >>"$out"
-    write_hand_resolved_record
     exit 0
   fi
   echo "Unmergeable conflict(s) '${unresolvable[*]}' — no textual resolution exists, but other conflicts in this PR do; keeping ${HEAD_REF}'s own content there so the merge can still be committed."
@@ -884,4 +818,3 @@ fi
   echo "writable_list=${writable[*]:-}"
   echo "unresolvable=${unresolvable[*]:-}"
 } >>"$out"
-write_hand_resolved_record
