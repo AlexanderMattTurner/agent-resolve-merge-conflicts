@@ -304,7 +304,9 @@ def _fails_on_its_own(argv: list[str], sha: str, timeout: float) -> ParentRun:
             return _SILENT
         finally:
             if git_status("worktree", "remove", "--force", tree):
-                print("::warning::Could not remove the parent check's scratch worktree.")
+                print(
+                    "::warning::Could not remove the parent check's scratch worktree."
+                )
     if crashed:
         return _SILENT
     return ParentRun(
