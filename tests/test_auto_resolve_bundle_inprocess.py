@@ -4157,6 +4157,23 @@ def test_a_parent_run_reuses_the_already_synced_environment(tmp_path, monkeypatc
     assert seen.read_text(encoding="utf-8") == f"{work / '.venv'}|1"
 
 
+def test_parent_cleanup_cannot_erase_a_check_result(tmp_path, monkeypatch, capsys):
+    """Git can fail to remove files left by a parent check under another uid."""
+    work = _repo(tmp_path)
+    _enter_repo(work, monkeypatch)
+    parent = _git(work, "rev-parse", "HEAD").strip()
+    status = post_merge_check.git_status
+
+    def failed_removal(*args):
+        code = status(*args)
+        return 255 if args[:2] == ("worktree", "remove") else code
+
+    monkeypatch.setattr(post_merge_check, "git_status", failed_removal)
+    argv, _ = _env_probe(tmp_path)
+    assert post_merge_check._fails_on_its_own(argv, parent, 60.0).failed
+    assert "Could not remove the parent check" in capsys.readouterr().out
+
+
 def test_a_parent_whose_lockfile_differs_gets_its_own_environment(
     tmp_path, monkeypatch
 ):
