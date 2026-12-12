@@ -29,7 +29,7 @@ The knobs this module reads:
   * ``AUTO_RESOLVE_ATTEMPT_FLOOR_MINUTES`` — once the mark is this old, a base push after it re-enables the PR.
   * ``AUTO_RESOLVE_ATTEMPT_TTL_HOURS`` — how long the mark holds while the base does not move.
   * ``AUTO_RESOLVE_VERDICT_RETRY_HOURS`` — how long a paid verdict on one head holds before a moved base re-opens it; ``0`` holds it forever.
-  * ``AUTO_RESOLVE_VERDICT_RETRIES`` — how many such verdicts one head may draw in total.
+  * ``AUTO_RESOLVE_VERDICT_RETRIES`` — the verdict cap absent an explicit handoff release.
   * ``AUTO_RESOLVE_BASE_SHA`` — a commit to merge instead of the base branch's tip; the one PR is then taken only when that real merge conflicts, and every mark is keyed to the commit.
   * ``MAX_PASSES`` — re-queries of a mergeability GitHub has not settled; skipped for a PR the queue has wedged, because GitHub stops recomputing once the queue owns its entry.
 """
@@ -377,6 +377,25 @@ def classify_candidate(pr: PullRequest, probes: "Probes") -> CandidateOutcome:
     return Eligible(pr)
 
 
+def _released_handoff(statuses: object, context: str, verdict_at: float) -> bool:
+    """Only a release of this run can reopen a capped handoff."""
+    if not isinstance(statuses, list):
+        return False
+    runs = {
+        entry.get("target_url")
+        for entry in statuses
+        if entry.get("context") == context
+        and _iso_to_epoch(entry["created_at"]) == verdict_at
+    }
+    return len(runs) == 1 and any(
+        entry.get("context") == context + RELEASED_SUFFIX
+        and entry.get("target_url")
+        and entry["target_url"] in runs
+        and _iso_to_epoch(entry["created_at"]) >= verdict_at
+        for entry in statuses
+    )
+
+
 @dataclass(frozen=True)
 class Probes:
     """The two per-candidate probes, each one API call, plus the catch-up bypass
@@ -508,9 +527,8 @@ class Probes:
         ) and marked <= handed_off:
             if not self._verdict_still_stands(marked):
                 return Hold.NONE
-            # The paginated timeline read goes last, after the cheaper test.
             if self._verdict_is_spent(
-                statuses, handed_off, pr
+                statuses, handed_off, pr, handoff=True
             ) or self._retargeted_since(pr, handed_off):
                 return Hold.NONE
             return Hold.HANDOFF
@@ -552,7 +570,12 @@ class Probes:
         return changed_at is not None and changed_at > verdict_at
 
     def _verdict_is_spent(
-        self, statuses: object, verdict_at: float, pr: PullRequest
+        self,
+        statuses: object,
+        verdict_at: float,
+        pr: PullRequest,
+        *,
+        handoff: bool = False,
     ) -> bool:
         """Whether a paid verdict on this head has stopped describing the merge a
         retry would face, so this scan may buy one more.
@@ -566,10 +589,9 @@ class Probes:
         * the base MOVED since the verdict, so the retry has new information;
         * the verdict is older than ``AUTO_RESOLVE_VERDICT_RETRY_HOURS``, which
           caps a busy base at one retry per window rather than one per push;
-        * this head has drawn fewer than ``AUTO_RESOLVE_VERDICT_RETRIES``
-          verdicts of BOTH kinds together, which is what stops an unresolvable
-          conflict billing forever — counting one kind alone would let a head
-          alternating handoff and decline draw twice the advertised total.
+        * both kinds of verdict count towards the head's cap. Only an explicit
+          release of the latest handoff permits another attempt past that cap.
+          A later run has a different URL and needs its own release.
 
         An unreadable base tip HOLDS the verdict, matching :meth:`base_moved_at`:
         it is no evidence the base moved, and retrying on one API outage would buy
@@ -580,7 +602,10 @@ class Probes:
         drawn = _status_count(statuses, self.context(HANDOFF_MARK)) + _status_count(
             statuses, self.context(DECLINED_MARK)
         )
-        if drawn >= self.config.verdict_retry_max:
+        if drawn >= self.config.verdict_retry_max and not (
+            handoff
+            and _released_handoff(statuses, self.context(HANDOFF_MARK), verdict_at)
+        ):
             return False
         if verdict_at > time.time() - self.config.verdict_retry_secs:
             return False
