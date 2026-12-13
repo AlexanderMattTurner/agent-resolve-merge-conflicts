@@ -1130,7 +1130,12 @@ def main() -> None:
         merges, max_bytes, head = [args.commit], None, None
     else:
         head = os.environ["HEAD_SHA"]
-        merges = list(reversed(_git("rev-list", "--merges", f"{base}..{head}").split()))
+        # A merge the default branch holds was reviewed when it landed there.
+        default = os.environ.get("DEFAULT_SHA")
+        landed = [f"^{default}"] if default else []
+        merges = list(
+            reversed(_git("rev-list", "--merges", f"{base}..{head}", *landed).split())
+        )
         # Opt-in, no default: only the PR-comment caller has a byte limit. The
         # two AUDIT callers have none, since shrinking silently would let a
         # merge go unreviewed.

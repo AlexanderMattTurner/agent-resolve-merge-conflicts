@@ -167,6 +167,24 @@ def test_the_default_branch_as_base_drags_in_the_parents_merges(
     assert stack["parent_merge"] in covered, covered
 
 
+def test_a_merge_the_default_branch_already_holds_leaves_the_range(
+    stack: dict[str, object], tmp_path: Path
+) -> None:
+    # The child's parent went stale: main landed a merge, and the child merged
+    # main. That landed merge was reviewed on main, so the range must drop it.
+    work = tmp_path / "work"
+    git(work, "checkout", "-q", "main")
+    landed = _evil_merge(work, "main", "LANDED")
+    git(work, "checkout", "-q", "child")
+    git(work, "merge", "-q", "--no-edit", "-X", "ours", "main")
+    git(work, "push", "-q", "-f", "origin", "main", "child:refs/pull/7/head")
+
+    covered = _run(stack, tmp_path, base_ref="feature")
+
+    assert landed not in covered, covered
+    assert stack["child_merge"] in covered, covered
+
+
 def test_a_region_the_trusted_generator_rewrites_leaves_the_review(tmp_path: Path):
     # The checkout's own generator reproduces the region byte for byte, so the
     # reader gets the hand-written hunk beside it and not the region (#236).

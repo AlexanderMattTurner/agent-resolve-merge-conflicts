@@ -228,6 +228,10 @@ not granted and every Bash call is denied**, so a run that shells out for its
 output ends with no review written. Do not post comments, resolve threads, push,
 or edit the PR; a later step posts your text.
 
+Read a large report in pages, with the Read tool's `offset` and `limit`. Always
+write the file before you stop. When you could not read a merge, write one
+bullet that names its short sha and says it is unread.
+
 Your review is **advisory**: it is posted for a human to read, and it does not by
 itself block the merge. That is not licence to soften a real finding — a
 maintainer decides using your text, so an unflagged evil merge is one nobody

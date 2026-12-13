@@ -69,8 +69,9 @@ auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "${GH_TOKEN:-}" | base64
 if ! timeout --kill-after=30 300 git -c "http.https://github.com/.extraheader=${auth}" \
   fetch --no-tags --quiet origin \
   "+refs/pull/${PR}/head:refs/remotes/pr/head" \
-  "+refs/heads/${BASE_REF}:refs/remotes/pr/base"; then
-  echo "::error::could not fetch refs/pull/${PR}/head and refs/heads/${BASE_REF} as data — cannot review this PR's merge deltas" >&2
+  "+refs/heads/${BASE_REF}:refs/remotes/pr/base" \
+  "+HEAD:refs/remotes/pr/default"; then
+  echo "::error::could not fetch refs/pull/${PR}/head, refs/heads/${BASE_REF} and the default branch as data — cannot review this PR's merge deltas" >&2
   exit 1
 fi
 head_sha="$(git rev-parse refs/remotes/pr/head)"
@@ -80,6 +81,10 @@ emit_output "head_sha=$head_sha"
 # stack layer's parent commits count as this pull request's, and each of the
 # parent's merges draws a finding here that the parent already answered.
 base_sha="$(git rev-parse refs/remotes/pr/base)"
+# A merge the default branch already holds landed through that branch's own
+# review. A stale stack parent leaves such merges in the range, which once
+# filled the reader's input past what it read and left no verdict.
+default_sha="$(git rev-parse refs/remotes/pr/default)"
 # The only commit whose code a region's generator may run: this checkout.
 trusted_sha="$(git rev-parse HEAD)"
 
@@ -87,7 +92,7 @@ trusted_sha="$(git rev-parse HEAD)"
 # reconstruct or a delta it cannot attribute to a path. Never swallow
 # that. A non-zero exit reds this job, where masquerading as has_deltas=false
 # would leave the reviewer quiet on exactly the merge that most needs eyes.
-if ! BASE_SHA="$base_sha" HEAD_SHA="$head_sha" \
+if ! BASE_SHA="$base_sha" DEFAULT_SHA="$default_sha" HEAD_SHA="$head_sha" \
   AUTO_RESOLVE_VERIFY_REGIONS_TRUSTED_REV="$trusted_sha" \
   python3 "${RESOLVER_DIR:?RESOLVER_DIR required — the resolver clone holds the renderer}/remerge-diff-report.py" \
   --shas-out "${PR_INPUT_DIR}/merge-delta.shas.txt" >"$raw" 2>"$err"; then
