@@ -418,3 +418,81 @@ def test_a_name_that_is_not_utf8_drops_the_run_to_no_relocations(tmp_path, monke
     monkeypatch.chdir(repo)
 
     assert relocation.relocations([_OLD_PATH], set()) == {}
+
+
+_POLICY = "sandbox/policy.py"
+_GRANTS = "sandbox/grants.py"
+_HEADER = ["import os", "import re", "import sys"]
+_SECTION = [
+    line
+    for n in range(40)
+    for line in (
+        f"def grant_rule_number_{n}(request, scope):",
+        f"    return permit_the_grant({n}, scope, request)",
+    )
+]
+_TAIL = [f"def policy_check_number_{n}(document, host_entry):" for n in range(40)]
+
+
+def _section_move_repo(tmp_path: Path, destination: bool) -> Path:
+    """agent-glovebox #17456's shape: this PR moves a SECTION of policy.py into
+    a differently named file policy.py imports, while the base edits two lines
+    inside that section. With DESTINATION false the section is only deleted."""
+    repo = tmp_path / "repo"
+    edited = [
+        line.replace("request)", "request, audit=True)") if n in (5, 30) else line
+        for n, line in enumerate(_SECTION)
+    ]
+    init_test_repo(repo)
+    commit_files(repo, {_POLICY: "\n".join(_HEADER + _SECTION + _TAIL) + "\n"}, "a")
+    git_out(repo, "checkout", "-q", "-b", "other")
+    commit_files(repo, {_POLICY: "\n".join(_HEADER + edited + _TAIL) + "\n"}, "b")
+    git_out(repo, "checkout", "-q", "main")
+    moved = {_POLICY: "\n".join([*_HEADER, "from sandbox.grants import *", *_TAIL])}
+    if destination:
+        moved[_GRANTS] = "\n".join(["import os", *_SECTION]) + "\n"
+    commit_files(repo, moved, "move the grants out")
+    _merge(repo, "other")
+    return repo
+
+
+def test_a_section_moved_to_an_imported_file_gets_the_edits_to_port(
+    tmp_path, monkeypatch
+):
+    """The shard is told where the section went and handed the base's two-line
+    edit, instead of comparing hundreds of lines by eye and giving up."""
+    fanout = load_script(".github/resolver/auto-resolve/fanout.py")
+    repo = _section_move_repo(tmp_path, destination=True)
+    monkeypatch.chdir(repo)
+    instance = fanout.Fanout()
+    instance.files = [_POLICY]
+    instance.writable = [_GRANTS]
+    instance.pr_number = "17456"
+    instance.dir = tmp_path / "logs"
+
+    instance.plan_work()
+
+    moved = instance.relocated[_POLICY]
+    assert (moved.destination, moved.span, moved.hunks) == (_GRANTS, (4, 83), 2)
+    prompt = instance.shard_prompt_for(0, instance.work[0])
+    assert "+    return permit_the_grant(30, scope, request, audit=True)" in prompt
+    assert f"Make each edit above in `{_GRANTS}`" in prompt
+    # The port stages a whole-file move's destination, so it must never see one.
+    assert relocation.relocations([_POLICY], set()) == {}
+
+
+def test_a_deleted_section_with_no_destination_declines_naming_it(
+    tmp_path, monkeypatch
+):
+    """No added file carries the section, so the shard declines at once with a
+    reason a human can act on: the deleted range and the edits it would drop."""
+    repo = _section_move_repo(tmp_path, destination=False)
+    monkeypatch.chdir(repo)
+
+    found = relocation.relocations([_POLICY], set(), sections=True)[_POLICY]
+
+    assert found.destination == ""
+    text = prompts.relocation_notice(found, (_GRANTS,))
+    assert "record a DECLINE" in text
+    assert "deleted base lines 4-83" in text
+    assert "edited them in 2 places" in text
