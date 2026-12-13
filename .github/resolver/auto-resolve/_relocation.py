@@ -73,12 +73,9 @@ class Relocation:
     stub_ref: str
     stranded_stage: str
     stranded_ref: str
-    # A SECTION move only: the deleted block's base line range, the stranded
-    # side's edits inside it as a diff, and their count. The destination is ""
-    # when no added file carries the block.
-    span: tuple[int, int] | None = None
+    # A SECTION move only: the stranded side's edits to the moved block, as a
+    # diff of the base.
     edits: str = ""
-    hunks: int = 0
 
 
 def blob_at(ref_or_stage: str, path: str) -> str | None:
@@ -201,38 +198,35 @@ def _destination_for(
 
 def _section_move(
     mover: str, base: str, kept: str, facts: _MergeFacts, ref: str
-) -> dict | None:
-    """The Relocation fields for MOVER deleting one long block of BASE that KEPT
-    edited, or None. The destination is the unique best added file MOVER names."""
+) -> tuple[str, str] | None:
+    """The file MOVER added that took one long block of BASE, and KEPT's edits
+    to that block as a diff, or None. The file must be the only one MOVER names
+    that holds the block's distinctive lines."""
     old, new = base.split("\n"), kept.split("\n")
     ops = SequenceMatcher(None, old, mover.split("\n")).get_opcodes()
     cut = [(a, b) for _, a, b, c, d in ops if b - a - (d - c) >= _SECTION_MIN_LINES]
     if not cut:
         return None
     first, last = max(cut, key=lambda span: span[1] - span[0])
-    ops = SequenceMatcher(None, old, new).get_opcodes()
-    edits = [op for op in ops if op[0] != "equal" and op[2] >= first and op[1] < last]
-    if not edits:
-        return None
     words = set(re.findall(r"[A-Za-z0-9_-]+", mover))
     sample = _distinctive("\n".join(old[first:last]))
-    ranked = sorted(
-        (_share(blob_at(ref, name) or "", sample), name)
+    hits = [
+        name
         for name in facts.added[ref]
-        if Path(name).stem in words and name not in facts.conflicted
-    )[::-1] + [(0.0, ""), (0.0, "")]
-    best = ranked[0][0] >= _SECTION_MIN_FRACTION and ranked[0][0] > ranked[1][0]
-    return {
-        "destination": ranked[0][1] if best else "",
-        "span": (first + 1, last),
-        "hunks": len(edits),
-        "edits": "".join(
-            f"@@ base line {a + 1}\n"
-            + "".join(f"-{line}\n" for line in old[a:b])
-            + "".join(f"+{line}\n" for line in new[c:d])
-            for _, a, b, c, d in edits
-        ),
-    }
+        if Path(name).stem in words
+        and name not in facts.conflicted
+        and _share(blob_at(ref, name) or "", sample) >= _SECTION_MIN_FRACTION
+    ]
+    if len(hits) != 1:
+        return None
+    edits = "".join(
+        f"@@ base line {a + 1}\n"
+        + "".join(f"-{line}\n" for line in old[a:b])
+        + "".join(f"+{line}\n" for line in new[c:d])
+        for tag, a, b, c, d in SequenceMatcher(None, old, new).get_opcodes()
+        if tag != "equal" and b >= first and a < last
+    )
+    return hits[0], edits
 
 
 def relocation_for(
@@ -242,7 +236,8 @@ def relocation_for(
 
     Read from the mid-merge tree: stage 2 is the PR side (HEAD), stage 3 the
     base side (MERGE_HEAD). Returns None for every shape that is not this one.
-    SECTIONS also reports a section move, which only a shard can port.
+    SECTIONS also reports a section moved to a file the remaining text names,
+    which only a shard can port.
     """
     base = blob_at(":1", path)
     if base is None:
@@ -255,15 +250,13 @@ def relocation_for(
         if stub is None:
             continue
         destination = _destination_for(stub, base, facts, mover_ref, path)
-        section = {}
+        edits = ""
         if sections and destination is None:
             kept = blob_at(stranded_stage, path)
-            section = (
-                kept is not None
-                and _section_move(stub, base, kept, facts, mover_ref)
-                or {}
+            moved = kept is not None and _section_move(
+                stub, base, kept, facts, mover_ref
             )
-            destination = section.pop("destination", None)
+            destination, edits = moved or (None, "")
         if destination is not None:
             found.append(
                 Relocation(
@@ -275,7 +268,7 @@ def relocation_for(
                     stub_ref=mover_ref,
                     stranded_stage=stranded_stage,
                     stranded_ref=stranded_ref,
-                    **section,
+                    edits=edits,
                 )
             )
     # BOTH sides moving the body is a different conflict: neither side kept

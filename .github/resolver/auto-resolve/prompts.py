@@ -330,23 +330,6 @@ work no shard can do from inside this file.
 """
 
 
-# A SECTION move: the stranded side's edits arrive as a diff, so the shard ports
-# a few lines instead of comparing hundreds by eye.
-_SECTION_TEMPLATE = """
-IMPORTANT — {stub_side} deleted base lines {first}-{last}{moved}, and
-{stranded_side} edited them in {hunks} places, shown as a diff of the base:
-
-{edits}{port}"""
-_SECTION_PORT = """
-- Resolve that block to {stub_side}'s side: the section no longer lives here.
-- Make each edit above in `{destination}` with Edit, where the moved code sits.
-"""
-_SECTION_DECLINE = """
-- LEAVE this file's conflict markers exactly as you found them.
-- Then record a DECLINE whose reason repeats the first sentence of this notice.
-"""
-
-
 def relocation_notice(
     moved: "Relocation | None", writable: tuple[str, ...] = (), nonce: str = ""
 ) -> str:
@@ -355,28 +338,19 @@ def relocation_notice(
     than branching on it."""
     if moved is None:
         return ""
-    if moved.span is not None:
-        dest = inline_path(moved.destination)
-        port = _SECTION_PORT if moved.destination in writable else _SECTION_DECLINE
-        return _SECTION_TEMPLATE.format(
-            stub_side=inline_path(moved.stub_side),
-            stranded_side=inline_path(moved.stranded_side),
-            first=moved.span[0],
-            last=moved.span[1],
-            moved=f" and moved them to `{dest}`"
-            if dest
-            else " (no file it added carries them)",
-            hunks=moved.hunks,
-            edits=fenced(nonce, "moved edits", moved.edits),
-            port=port.format(stub_side=inline_path(moved.stub_side), destination=dest),
-        )
     port = _RELOCATION_PORT if moved.destination in writable else _RELOCATION_DECLINE
     fields = {
         "destination": inline_path(moved.destination),
         "stub_side": inline_path(moved.stub_side),
         "stranded_side": inline_path(moved.stranded_side),
     }
-    return _RELOCATION_TEMPLATE.format(port=port.format(**fields), **fields)
+    # A SECTION move carries the stranded side's edits, so the shard ports a few
+    # lines instead of comparing hundreds by eye.
+    edits = moved.edits and (
+        f"\n{fields['stranded_side']}'s edits to the moved code, as a diff of the base:\n\n"
+        + fenced(nonce, "moved edits", moved.edits)
+    )
+    return _RELOCATION_TEMPLATE.format(port=port.format(**fields), **fields) + edits
 
 
 def shard_prompt(

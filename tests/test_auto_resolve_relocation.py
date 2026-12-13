@@ -473,27 +473,20 @@ def test_a_section_moved_to_an_imported_file_gets_the_edits_to_port(
 
     instance.plan_work()
 
-    moved = instance.relocated[_POLICY]
-    assert (moved.destination, moved.span, moved.hunks) == (_GRANTS, (4, 83), 2)
+    assert instance.relocated[_POLICY].destination == _GRANTS
     prompt = instance.shard_prompt_for(0, instance.work[0])
     assert "+    return permit_the_grant(15, scope, request, audit=True)" in prompt
-    assert f"Make each edit above in `{_GRANTS}`" in prompt
+    assert f"over to `{_GRANTS}`" in prompt
     # The port stages a whole-file move's destination, so it must never see one.
     assert relocation.relocations([_POLICY], set()) == {}
 
 
-def test_a_deleted_section_with_no_destination_declines_naming_it(
+def test_a_deleted_section_with_no_destination_is_not_a_relocation(
     tmp_path, monkeypatch
 ):
-    """No added file carries the section, so the shard declines at once with a
-    reason a human can act on: the deleted range and the edits it would drop."""
+    """A section deleted outright, with no added file carrying it, is an ordinary
+    conflict: naming no destination must not turn it into a relocation."""
     repo = _section_move_repo(tmp_path, destination=False)
     monkeypatch.chdir(repo)
 
-    found = relocation.relocations([_POLICY], set(), sections=True)[_POLICY]
-
-    assert found.destination == ""
-    text = prompts.relocation_notice(found, (_GRANTS,))
-    assert "record a DECLINE" in text
-    assert "deleted base lines 4-83" in text
-    assert "edited them in 2 places" in text
+    assert relocation.relocations([_POLICY], set(), sections=True) == {}
