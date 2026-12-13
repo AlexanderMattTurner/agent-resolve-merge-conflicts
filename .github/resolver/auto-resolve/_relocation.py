@@ -24,6 +24,7 @@ basename, holding most of the base file's own distinctive lines.
 import re
 import sys
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -42,6 +43,10 @@ _BASE_MIN_LINES = 40
 _DISTINCTIVE_MIN_CHARS = 24
 _SAMPLE_MAX_LINES = 120
 _MATCH_MIN_FRACTION = 0.6
+# A SECTION move: one side deletes a block this long, and an added file it names
+# carries this share of the block's distinctive lines.
+_SECTION_MIN_LINES = 40
+_SECTION_MIN_FRACTION = 0.3
 
 # The two merge stages, and the ref whose added paths each may relocate to.
 _OURS = (":2", "HEAD", "this PR")
@@ -68,6 +73,12 @@ class Relocation:
     stub_ref: str
     stranded_stage: str
     stranded_ref: str
+    # A SECTION move only: the deleted block's base line range, the stranded
+    # side's edits inside it as a diff, and their count. The destination is ""
+    # when no added file carries the block.
+    span: tuple[int, int] | None = None
+    edits: str = ""
+    hunks: int = 0
 
 
 def blob_at(ref_or_stage: str, path: str) -> str | None:
@@ -115,17 +126,14 @@ def _distinctive(text: str) -> list[str]:
     return [unique[int(index * stride)] for index in range(_SAMPLE_MAX_LINES)]
 
 
-def _carries(candidate: str, sample: list[str]) -> bool:
-    """Whether CANDIDATE holds most of the sampled lines.
+def _share(candidate: str, sample: list[str]) -> float:
+    """The fraction of the sampled lines CANDIDATE holds.
 
     Membership, not order: the move may reindent, reorder or drop a region and
     still be the same body at a new path.
     """
-    if not sample:
-        return False
     body = {line.strip() for line in candidate.split("\n")}
-    hits = sum(1 for line in sample if line in body)
-    return hits >= _MATCH_MIN_FRACTION * len(sample)
+    return sum(line in body for line in sample) / len(sample) if sample else 0.0
 
 
 @dataclass(frozen=True)
@@ -181,7 +189,7 @@ def _destination_for(
         blob = blob_at(ref, candidate)
         if (
             blob is not None
-            and _carries(blob, sample)
+            and _share(blob, sample) >= _MATCH_MIN_FRACTION
             and _stub_points_at(stub, candidate)
         ):
             hits.append(candidate)
@@ -191,11 +199,50 @@ def _destination_for(
     return hits[0] if len(hits) == 1 else None
 
 
-def relocation_for(path: str, facts: _MergeFacts) -> Relocation | None:
+def _section_move(
+    mover: str, base: str, kept: str, facts: _MergeFacts, ref: str
+) -> dict | None:
+    """The Relocation fields for MOVER deleting one long block of BASE that KEPT
+    edited, or None. The destination is the unique best added file MOVER names."""
+    old, new = base.split("\n"), kept.split("\n")
+    ops = SequenceMatcher(None, old, mover.split("\n")).get_opcodes()
+    cut = [(a, b) for _, a, b, c, d in ops if b - a - (d - c) >= _SECTION_MIN_LINES]
+    if not cut:
+        return None
+    first, last = max(cut, key=lambda span: span[1] - span[0])
+    ops = SequenceMatcher(None, old, new).get_opcodes()
+    edits = [op for op in ops if op[0] != "equal" and op[2] >= first and op[1] < last]
+    if not edits:
+        return None
+    words = set(re.findall(r"[A-Za-z0-9_-]+", mover))
+    sample = _distinctive("\n".join(old[first:last]))
+    ranked = sorted(
+        (_share(blob_at(ref, name) or "", sample), name)
+        for name in facts.added[ref]
+        if Path(name).stem in words and name not in facts.conflicted
+    )[::-1] + [(0.0, ""), (0.0, "")]
+    best = ranked[0][0] >= _SECTION_MIN_FRACTION and ranked[0][0] > ranked[1][0]
+    return {
+        "destination": ranked[0][1] if best else "",
+        "span": (first + 1, last),
+        "hunks": len(edits),
+        "edits": "".join(
+            f"@@ base line {a + 1}\n"
+            + "".join(f"-{line}\n" for line in old[a:b])
+            + "".join(f"+{line}\n" for line in new[c:d])
+            for _, a, b, c, d in edits
+        ),
+    }
+
+
+def relocation_for(
+    path: str, facts: _MergeFacts, sections: bool = False
+) -> Relocation | None:
     """Where PATH's body went, when one side of this merge left a stub.
 
     Read from the mid-merge tree: stage 2 is the PR side (HEAD), stage 3 the
     base side (MERGE_HEAD). Returns None for every shape that is not this one.
+    SECTIONS also reports a section move, which only a shard can port.
     """
     base = blob_at(":1", path)
     if base is None:
@@ -208,6 +255,15 @@ def relocation_for(path: str, facts: _MergeFacts) -> Relocation | None:
         if stub is None:
             continue
         destination = _destination_for(stub, base, facts, mover_ref, path)
+        section = {}
+        if sections and destination is None:
+            kept = blob_at(stranded_stage, path)
+            section = (
+                kept is not None
+                and _section_move(stub, base, kept, facts, mover_ref)
+                or {}
+            )
+            destination = section.pop("destination", None)
         if destination is not None:
             found.append(
                 Relocation(
@@ -219,6 +275,7 @@ def relocation_for(path: str, facts: _MergeFacts) -> Relocation | None:
                     stub_ref=mover_ref,
                     stranded_stage=stranded_stage,
                     stranded_ref=stranded_ref,
+                    **section,
                 )
             )
     # BOTH sides moving the body is a different conflict: neither side kept
@@ -227,7 +284,9 @@ def relocation_for(path: str, facts: _MergeFacts) -> Relocation | None:
     return found[0] if len(found) == 1 else None
 
 
-def relocations(paths: list[str], skip: set[str]) -> dict[str, Relocation]:
+def relocations(
+    paths: list[str], skip: set[str], sections: bool = False
+) -> dict[str, Relocation]:
     """The subset of PATHS whose body moved, keyed by path.
 
     SKIP names the paths this cannot judge, and the caller cannot act on: a
@@ -255,7 +314,7 @@ def relocations(paths: list[str], skip: set[str]) -> dict[str, Relocation]:
     found: dict[str, Relocation] = {}
     for path in eligible:
         try:
-            hit = relocation_for(path, facts)
+            hit = relocation_for(path, facts, sections)
         except (OSError, UnicodeDecodeError) as failure:
             print(
                 f"::warning::could not test {path} for a relocation: {failure}",

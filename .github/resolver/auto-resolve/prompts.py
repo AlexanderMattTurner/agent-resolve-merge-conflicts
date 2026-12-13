@@ -330,14 +330,46 @@ work no shard can do from inside this file.
 """
 
 
+# A SECTION move: the stranded side's edits arrive as a diff, so the shard ports
+# a few lines instead of comparing hundreds by eye.
+_SECTION_TEMPLATE = """
+IMPORTANT — {stub_side} deleted base lines {first}-{last}{moved}, and
+{stranded_side} edited them in {hunks} places, shown as a diff of the base:
+
+{edits}{port}"""
+_SECTION_PORT = """
+- Resolve that block to {stub_side}'s side: the section no longer lives here.
+- Make each edit above in `{destination}` with Edit, where the moved code sits.
+"""
+_SECTION_DECLINE = """
+- LEAVE this file's conflict markers exactly as you found them.
+- Then record a DECLINE whose reason repeats the first sentence of this notice.
+"""
+
+
 def relocation_notice(
-    moved: "Relocation | None", writable: tuple[str, ...] = ()
+    moved: "Relocation | None", writable: tuple[str, ...] = (), nonce: str = ""
 ) -> str:
     """The extra guidance for a shard whose file is a relocation stub, and the
     empty string for every other shard — so the caller passes what it has rather
     than branching on it."""
     if moved is None:
         return ""
+    if moved.span is not None:
+        dest = inline_path(moved.destination)
+        port = _SECTION_PORT if moved.destination in writable else _SECTION_DECLINE
+        return _SECTION_TEMPLATE.format(
+            stub_side=inline_path(moved.stub_side),
+            stranded_side=inline_path(moved.stranded_side),
+            first=moved.span[0],
+            last=moved.span[1],
+            moved=f" and moved them to `{dest}`"
+            if dest
+            else " (no file it added carries them)",
+            hunks=moved.hunks,
+            edits=fenced(nonce, "moved edits", moved.edits),
+            port=port.format(stub_side=inline_path(moved.stub_side), destination=dest),
+        )
     port = _RELOCATION_PORT if moved.destination in writable else _RELOCATION_DECLINE
     fields = {
         "destination": inline_path(moved.destination),
@@ -362,10 +394,7 @@ def shard_prompt(
     shown = inline_path(file)
     return guarded(
         nonce,
-        (
-            "file path",
-            "history",
-        ),
+        ("file path", "history", *(("moved edits",) if moved and moved.edits else ())),
         f"""This working tree is mid-merge: `git merge` of the base branch into
 PR #{pr_number} left conflict markers in several files. Exactly ONE of
 them is yours:
@@ -389,7 +418,7 @@ Resolve every conflict in that file:
   correct, safe outcome, far better than guessing.
 
 {decline_notice(decline_path)}
-{relocation_notice(moved, writable)}{widened_notice(writable, listing)}{move_artifact_notice(parents)}
+{relocation_notice(moved, writable, nonce)}{widened_notice(writable, listing)}{move_artifact_notice(parents)}
 What each side did to `{shown}` since the merge base, newest first. Use it to
 read INTENT — above all, whether a side that dropped a region meant to (a
 revert, a deliberate removal) or simply never had it, which the merged text

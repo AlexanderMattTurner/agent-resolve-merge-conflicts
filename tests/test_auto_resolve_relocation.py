@@ -440,7 +440,7 @@ def _section_move_repo(tmp_path: Path, destination: bool) -> Path:
     inside that section. With DESTINATION false the section is only deleted."""
     repo = tmp_path / "repo"
     edited = [
-        line.replace("request)", "request, audit=True)") if n in (5, 30) else line
+        line.replace("request)", "request, audit=True)") if n in (5, 31) else line
         for n, line in enumerate(_SECTION)
     ]
     init_test_repo(repo)
@@ -469,13 +469,14 @@ def test_a_section_moved_to_an_imported_file_gets_the_edits_to_port(
     instance.writable = [_GRANTS]
     instance.pr_number = "17456"
     instance.dir = tmp_path / "logs"
+    instance.dir.mkdir()
 
     instance.plan_work()
 
     moved = instance.relocated[_POLICY]
     assert (moved.destination, moved.span, moved.hunks) == (_GRANTS, (4, 83), 2)
     prompt = instance.shard_prompt_for(0, instance.work[0])
-    assert "+    return permit_the_grant(30, scope, request, audit=True)" in prompt
+    assert "+    return permit_the_grant(15, scope, request, audit=True)" in prompt
     assert f"Make each edit above in `{_GRANTS}`" in prompt
     # The port stages a whole-file move's destination, so it must never see one.
     assert relocation.relocations([_POLICY], set()) == {}
