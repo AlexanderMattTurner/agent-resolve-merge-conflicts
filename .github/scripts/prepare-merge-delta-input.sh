@@ -59,7 +59,8 @@ emit_output() {
 
 raw="$(mktemp)"
 err="$(mktemp)"
-trap 'rm -f "$raw" "$err"' EXIT
+landed="$(mktemp)"
+trap 'rm -f "$raw" "$err" "$landed"' EXIT
 
 # Per-command auth only, so the checkout's persist-credentials:false stays
 # intact. Fetches the OBJECTS of the PR head and of the branch it merges into.
@@ -84,7 +85,7 @@ base_sha="$(git rev-parse refs/remotes/pr/base)"
 # A merge the default branch already holds landed through that branch's own
 # review. A stale stack parent leaves such merges in the range, which once
 # filled the reader's input past what it read and left no verdict.
-default_sha="$(git rev-parse refs/remotes/pr/default)"
+git rev-list --merges "${base_sha}..refs/remotes/pr/default" >"$landed"
 # The only commit whose code a region's generator may run: this checkout.
 trusted_sha="$(git rev-parse HEAD)"
 
@@ -92,10 +93,11 @@ trusted_sha="$(git rev-parse HEAD)"
 # reconstruct or a delta it cannot attribute to a path. Never swallow
 # that. A non-zero exit reds this job, where masquerading as has_deltas=false
 # would leave the reviewer quiet on exactly the merge that most needs eyes.
-if ! BASE_SHA="$base_sha" DEFAULT_SHA="$default_sha" HEAD_SHA="$head_sha" \
+if ! BASE_SHA="$base_sha" HEAD_SHA="$head_sha" \
   AUTO_RESOLVE_VERIFY_REGIONS_TRUSTED_REV="$trusted_sha" \
   python3 "${RESOLVER_DIR:?RESOLVER_DIR required — the resolver clone holds the renderer}/remerge-diff-report.py" \
-  --shas-out "${PR_INPUT_DIR}/merge-delta.shas.txt" >"$raw" 2>"$err"; then
+  --shas-out "${PR_INPUT_DIR}/merge-delta.shas.txt" --settled-merges "$landed" \
+  >"$raw" 2>"$err"; then
   echo "::error::the merge-delta renderer refused or failed — this PR's merges need a manual review, not a silent skip:" >&2
   cat "$err" >&2
   exit 1
