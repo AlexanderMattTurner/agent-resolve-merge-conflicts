@@ -1011,6 +1011,27 @@ def test_a_modify_delete_path_is_staged_from_its_verdict(
     assert Path("b.md").exists() is (decision == "keep")
 
 
+def test_deleted_manifest_and_lockfile_need_a_joint_decision(tmp_path, monkeypatch):
+    """The PR removed a module that main edited (agent-glovebox#17160)."""
+    work = _repo(
+        tmp_path,
+        extra={"go.mod": "module old\n", "go.sum": "old\n"},
+        feature_extra={"go.mod": None, "go.sum": None},
+        main_extra={"go.mod": "module new\n", "go.sum": "new\n"},
+    )
+    monkeypatch.setenv("DEFERRED_LOCKFILES", "go.sum")
+    step = _bundle_step(tmp_path, monkeypatch, work, CONFLICTED)
+    step.read_parents()
+    _git(work, "rm", "-f", "--", "go.mod")
+    with pytest.raises(SystemExit):
+        step.regenerate_deferred_lockfiles()
+    comment = (tmp_path / "gh.log").read_text(encoding="utf-8")
+    assert "deleted `go.mod` and `go.sum`" in comment
+    assert "base branch changed both" in comment
+    assert "re-run the lock command" not in comment
+    assert not (tmp_path / "bundle" / "parents.json").exists()
+
+
 def test_a_keep_that_restores_a_file_the_pull_request_deleted_is_declined(
     tmp_path, monkeypatch
 ):

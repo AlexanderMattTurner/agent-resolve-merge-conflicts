@@ -13,40 +13,41 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _git_io import (  # noqa: E402,I001  # pylint: disable=wrong-import-position
+from _git_io import (  # noqa: I001  # pylint: disable=wrong-import-position
     bound_repo,
     git,
     git_lines,
     git_status,
 )
-from _conflict_hunks import (  # noqa: E402,I001  # pylint: disable=wrong-import-position
+from _conflict_hunks import (  # pylint: disable=wrong-import-position
     CONFLICT_MARKER_RE,
 )
-from _lockfiles import (  # noqa: E402,I001  # pylint: disable=wrong-import-position
+from _lockfiles import (  # pylint: disable=wrong-import-position
     LockfileError,
     regenerate as regenerate_lockfile,
+    rule_for,
 )
 
 # A qualified import: PRE_PASS is a test seam patched at runtime on the module
 # object, and a copied `from _pre_pass import PRE_PASS` binding here would not
 # see a patch `bundle.py` reads through the same module object.
-import _pre_pass  # noqa: E402,I001  # pylint: disable=wrong-import-position
-from _deletion_wins import (  # noqa: E402,I001  # pylint: disable=wrong-import-position
+import _pre_pass  # pylint: disable=wrong-import-position
+from _deletion_wins import (  # pylint: disable=wrong-import-position
     parse as parse_declared,
 )
-from _owned import (  # noqa: E402,I001  # pylint: disable=wrong-import-position
+from _owned import (  # pylint: disable=wrong-import-position
     answer_from_env,
     load_from_env as load_owned,
 )
-from _refusal import (  # noqa: E402,I001  # pylint: disable=wrong-import-position
+from _refusal import (  # pylint: disable=wrong-import-position
     command_report,
     fail,
     report_block,
 )
-from _tool_verdict import (  # noqa: E402,I001  # pylint: disable=wrong-import-position
+from _tool_verdict import (  # pylint: disable=wrong-import-position
     refuse_a_command_that_never_ran,
 )
-from prompts import (  # noqa: E402,I001  # pylint: disable=wrong-import-position
+from prompts import (  # pylint: disable=wrong-import-position
     REGEN_REJECTED,
 )
 
@@ -491,6 +492,34 @@ class DeferredRegeneration:
             name for name in self.deferred if git_lines("ls-files", "-u", "--", name)
         ]
 
+    def _check_removed_manifest(self, name: str, seed_ref: str) -> None:
+        """Leave a deleted pair for review when the base changed both files."""
+        rule = rule_for(name)
+        if rule is None or not self._branch_deleted_it(name):
+            return
+        manifest = str(Path(name).with_name(rule.manifest))
+        if git_lines("ls-files", "--", manifest) or not self._pull_request_deleted(
+            manifest
+        ):
+            return
+        if git_lines(
+            "diff",
+            "--name-only",
+            "--diff-filter=M",
+            seed_ref,
+            self.merge_base_side,
+            "--",
+            manifest,
+        ):
+            # Deleting the lockfile here would silently discard the base's changes.
+            fail(
+                f"the pull request deleted '{manifest}' and '{name}' but the base changed both",
+                f"the pull request deleted `{manifest}` and `{name}`. "
+                "The base branch changed both files. Review those changes together "
+                "before deciding whether to keep the deletion. A lock command "
+                "cannot regenerate a lockfile without its manifest.",
+            )
+
     def regenerate_deferred_lockfiles(self) -> None:
         """Re-derive a registry-owned lockfile whose manifest the model has now
         resolved, from that manifest — the only correct resolution of one.
@@ -508,6 +537,7 @@ class DeferredRegeneration:
             "merge-base", self.checked_out_head, self.merge_base_side
         ).strip()
         for name in self.deferred_lockfiles:
+            self._check_removed_manifest(name, seed_ref)
             try:
                 touched = regenerate_lockfile(name, str(Path.cwd()), seed_ref)
             except LockfileError as exc:
