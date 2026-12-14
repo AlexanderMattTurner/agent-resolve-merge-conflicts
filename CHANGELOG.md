@@ -15,6 +15,12 @@ tag (`v1`) to the same commit, and folds the pending fragments into a new dated
 
 ## Unreleased
 
+## [1.48.7] - 2026-12-14
+
+### Fixed
+
+- The merge-delta reviewer's verdict file exists before the model runs, so its `Edit` grant can fill it.
+
 ## [1.48.6] - 2026-12-12
 
 - style: apply Ruff formatting to the worktree diagnostic
