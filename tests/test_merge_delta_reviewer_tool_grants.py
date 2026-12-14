@@ -144,3 +144,18 @@ def test_every_absolute_rule_is_anchored_at_the_filesystem_root(
             if not rule.startswith("/"):
                 continue
             assert rule.startswith("//"), f"{name}: {rule} needs a leading slash"
+
+
+def test_the_review_file_exists_before_the_edit_only_reviewer_runs() -> None:
+    """`Edit` cannot create a file, so a step before the model must."""
+    workflow = yaml.safe_load(
+        (WORKFLOWS / "merge-delta-review.yaml").read_text(encoding="utf-8")
+    )
+    steps = next(iter(workflow["jobs"].values()))["steps"]
+    model = next(
+        i for i, s in enumerate(steps) if "claude_args" in (s.get("with") or {})
+    )
+    assert any(
+        ": >" in s.get("run", "") and 'merge-review.md"' in s["run"]
+        for s in steps[:model]
+    )

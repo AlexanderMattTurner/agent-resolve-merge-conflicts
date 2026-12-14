@@ -256,6 +256,7 @@ jobs:
         run: |
           mkdir -p "${STAGE_DIR}"
           cp "${PR_INPUT_DIR}/merge-delta.shas.txt" "${STAGE_DIR}/merge-delta.shas.txt"
+          : >"${PR_INPUT_DIR}/merge-review.md" # Edit cannot create a file; the grant is Edit-only
 
       - name: Review the merge deltas with Claude
         id: review
