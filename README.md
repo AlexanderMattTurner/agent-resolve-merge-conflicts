@@ -142,7 +142,7 @@ It never checks out the pull request head. It reads the head's merge commits as 
 
 **It posts no status that blocks a merge.** A gate is your policy, so the verdict comes back as outputs and you decide. `verdict-in-hand` says a read happened; `review-clean` says what it found, and is what rejects a flagged merge. Both answer `false` for a head nothing read, so a gate keyed on either fails closed. Note that GitHub names a called job's check run `<your job name> / Review the PR's merge-resolution deltas`, so match the suffix rather than the whole string.
 
-The reviewer returns its Markdown verdict as structured output. The workflow sanitizes the verdict and writes the file. A missing or blank answer triggers the next configured attempt. If no attempt succeeds, the review fails and the caller still gets the list of merges.
+The reviewer returns its Markdown verdict as structured output. The workflow sanitizes the verdict and writes the file. A missing or blank answer triggers the next configured attempt, as does a run that never successfully reads the rendered delta. If no attempt succeeds, the review fails and the caller still gets the list of merges.
 
 Download `merge-review-attempts-<PR>-<run attempt>` from the Actions run for 14 days. It contains one JSONL trace covering all attempts. Match tool calls to their outcomes by rung and call number. The trace records denials, errors and missing results without publishing prompts, tool payloads or transcripts.
 
