@@ -21,6 +21,8 @@ description: >-
   reads too — add a rung to lib/shared-names.json and regenerate, never by hand.
   Callers pass their own prompt / model / claude_args / tool gating; the
   credential and retry logic live only here so no workflow re-implements them.
+  REQUIRE_REVIEW=true also requires a nonblank structured review. REVIEW_TRACE
+  names an optional JSONL file for diagnostics from every attempted rung.
 inputs:
   # BEGIN GENERATED: credential ladder inputs (.github/scripts/gen_credential_ladder.py) — do not edit by hand
   oauth_token:
@@ -196,6 +198,7 @@ runs:
       if: inputs.oauth_token != ''
       shell: bash
       env:
+        CLAUDE_RUNG: "1"
         EXECUTION_FILE: ${{ steps.a1.outputs.execution_file }}
         GH_TOKEN: ${{ inputs.github_token }}
       run: bash "${GITHUB_ACTION_PATH}/../../resolver/claude-run-errored.sh"
@@ -249,6 +252,7 @@ runs:
       if: steps.s1.outputs.still_needs_attempt == 'true' && (inputs.fallback_oauth_token != '' || steps.c1.outputs.zero_cost == 'true')
       shell: bash
       env:
+        CLAUDE_RUNG: "2"
         EXECUTION_FILE: ${{ steps.a2.outputs.execution_file }}
         GH_TOKEN: ${{ inputs.github_token }}
       run: bash "${GITHUB_ACTION_PATH}/../../resolver/claude-run-errored.sh"
@@ -302,6 +306,7 @@ runs:
       if: steps.s2.outputs.still_needs_attempt == 'true' && inputs.fallback_oauth_token_2 != ''
       shell: bash
       env:
+        CLAUDE_RUNG: "3"
         EXECUTION_FILE: ${{ steps.a3.outputs.execution_file }}
         GH_TOKEN: ${{ inputs.github_token }}
       run: bash "${GITHUB_ACTION_PATH}/../../resolver/claude-run-errored.sh"
@@ -355,6 +360,7 @@ runs:
       if: steps.s3.outputs.still_needs_attempt == 'true' && inputs.fallback_oauth_token_3 != ''
       shell: bash
       env:
+        CLAUDE_RUNG: "4"
         EXECUTION_FILE: ${{ steps.a4.outputs.execution_file }}
         GH_TOKEN: ${{ inputs.github_token }}
       run: bash "${GITHUB_ACTION_PATH}/../../resolver/claude-run-errored.sh"
@@ -408,6 +414,7 @@ runs:
       if: steps.s4.outputs.still_needs_attempt == 'true' && inputs.fallback_oauth_token_4 != ''
       shell: bash
       env:
+        CLAUDE_RUNG: "5"
         EXECUTION_FILE: ${{ steps.a5.outputs.execution_file }}
         GH_TOKEN: ${{ inputs.github_token }}
       run: bash "${GITHUB_ACTION_PATH}/../../resolver/claude-run-errored.sh"
@@ -461,6 +468,7 @@ runs:
       if: steps.s5.outputs.still_needs_attempt == 'true' && inputs.fallback_oauth_token_5 != ''
       shell: bash
       env:
+        CLAUDE_RUNG: "6"
         EXECUTION_FILE: ${{ steps.a6.outputs.execution_file }}
         GH_TOKEN: ${{ inputs.github_token }}
       run: bash "${GITHUB_ACTION_PATH}/../../resolver/claude-run-errored.sh"
@@ -514,6 +522,7 @@ runs:
       if: steps.s6.outputs.still_needs_attempt == 'true' && inputs.fallback_oauth_token_6 != ''
       shell: bash
       env:
+        CLAUDE_RUNG: "7"
         EXECUTION_FILE: ${{ steps.a7.outputs.execution_file }}
         GH_TOKEN: ${{ inputs.github_token }}
       run: bash "${GITHUB_ACTION_PATH}/../../resolver/claude-run-errored.sh"
@@ -567,6 +576,7 @@ runs:
       if: steps.s7.outputs.still_needs_attempt == 'true' && inputs.api_key != ''
       shell: bash
       env:
+        CLAUDE_RUNG: "8"
         EXECUTION_FILE: ${{ steps.a8.outputs.execution_file }}
         GH_TOKEN: ${{ inputs.github_token }}
       run: bash "${GITHUB_ACTION_PATH}/../../resolver/claude-run-errored.sh"
@@ -617,7 +627,7 @@ runs:
       # END GENERATED: credential ladder propagate-gate
       shell: bash
       run: |
-        echo "::error::claude-run: every configured Claude credential errored (set at least one of this action's credential inputs to a live credential)." >&2
+        echo "::error::claude-run: no configured attempt produced a successful result. Check the per-attempt diagnostics and configured credentials." >&2
         exit 1
     # A rung exiting 0 is NOT proof Claude ran: an auth failure, a crash before
     # the result event, and a corrupt log all leave the step green. This gate is

@@ -6,9 +6,9 @@
 # fallback credential. claude-code-action exits 0 even on an is_error run, so the
 # step `outcome` cannot distinguish a dead/expired token from a real result — the
 # execution log is the only signal. errored=true on a missing/empty log (a crash)
-# OR is_error true; a genuine "nothing to do" run has is_error false and is NOT
-# retried. This is the retry DECISION, not the gate (checks/claude-execution.py gates the
-# final attempt): it fails the step only with no log while GitHub's allowance is empty.
+# OR is_error true. A caller setting REQUIRE_REVIEW also needs a structured verdict.
+# checks/claude-execution.py gates the final attempt. This script fails the step
+# only with no log while GitHub's allowance is empty.
 #
 # Also emits zero_cost=true when the run billed nothing (total_cost_usd == 0, or a
 # missing/empty log where no inference ran): a PROVEN zero-billed failure the
@@ -26,6 +26,18 @@
 # resolver rung, so billing here measures every Claude surface with no per-workflow wiring.
 set -euo pipefail
 
+# The composite runs this step before the next attempt can replace the log.
+if [[ -n "${CLAUDE_RUNG:-}" ]]; then
+  trace_args=()
+  if [[ -n "${REVIEW_TRACE:-}" ]]; then
+    trace_args+=(-a "$REVIEW_TRACE")
+  fi
+  if ! /usr/bin/python3 -I "$(dirname "${BASH_SOURCE[0]}")/trace-claude-attempt.py" 2>/dev/null |
+    tee "${trace_args[@]}"; then
+    echo "::warning::Could not trace the Claude attempt." >&2
+  fi
+fi
+
 errored=true
 zero_cost=true
 wall_clock_only=false
@@ -39,7 +51,12 @@ if [[ -n "${EXECUTION_FILE:-}" && -s "$EXECUTION_FILE" ]]; then
     "$EXECUTION_FILE" >/dev/null || true
   result_jq='if type == "array" then (map(select(.type == "result")) | last) else . end'
   if ! jq -e "${result_jq} | .is_error == true" "$EXECUTION_FILE" >/dev/null; then
-    errored=false
+    if [[ "${REQUIRE_REVIEW:-}" == "true" ]] &&
+      ! jq -ef "$(dirname "${BASH_SOURCE[0]}")/merge-review.jq" "$EXECUTION_FILE" >/dev/null; then
+      echo "::warning::The reviewer must read the delta and return a nonblank structured_output.review. This attempt failed." >&2
+    else
+      errored=false
+    fi
   fi
   if ! jq -e "${result_jq} | .total_cost_usd == 0" "$EXECUTION_FILE" >/dev/null; then
     zero_cost=false

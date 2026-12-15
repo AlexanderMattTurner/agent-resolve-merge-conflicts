@@ -142,6 +142,10 @@ It never checks out the pull request head. It reads the head's merge commits as 
 
 **It posts no status that blocks a merge.** A gate is your policy, so the verdict comes back as outputs and you decide. `verdict-in-hand` says a read happened; `review-clean` says what it found, and is what rejects a flagged merge. Both answer `false` for a head nothing read, so a gate keyed on either fails closed. Note that GitHub names a called job's check run `<your job name> / Review the PR's merge-resolution deltas`, so match the suffix rather than the whole string.
 
+The reviewer returns its Markdown verdict as structured output. The workflow sanitizes the verdict and writes the file. A missing or blank answer triggers the next configured attempt, as does a run that never successfully reads the rendered delta. If no attempt succeeds, the review fails and the caller still gets the list of merges.
+
+Download `merge-review-attempts-<PR>-<run attempt>` from the Actions run for 14 days. It contains one JSONL trace covering all attempts. Match tool calls to their outcomes by rung and call number. The trace records denials, errors and missing results without publishing prompts, tool payloads or transcripts.
+
 A gate that needs more than the verdict takes it from `head-sha` and `review-artifact`. `head-sha` is the commit the read describes, which is what your own status must name: the sha in the trigger payload froze at dispatch, and the job can finish half an hour later. `review-artifact` names an artifact holding the reviewer's own words (`merge-review.md`) and the merges it covered (`merge-delta.shas.txt`, written by the renderer and never by the model), so a `needs:` job can open a thread that quotes the finding.
 
 The range is the pull request's own commits: the workflow reads the branch it merges INTO as git objects, so a pull request onto a release branch, or onto another feature branch in a stack, is not reviewed over commits its parent already answered for.

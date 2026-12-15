@@ -17,7 +17,9 @@ value: what matters is that the rule and the prompt spell the same expression,
 not what the runner expands it to.
 """
 
+import json
 import re
+import shlex
 
 import pytest
 import yaml
@@ -146,16 +148,27 @@ def test_every_absolute_rule_is_anchored_at_the_filesystem_root(
             assert rule.startswith("//"), f"{name}: {rule} needs a leading slash"
 
 
-def test_the_review_file_exists_before_the_edit_only_reviewer_runs() -> None:
-    """`Edit` cannot create a file, so a step before the model must."""
+def test_merge_reviewer_returns_its_verdict_without_a_write_grant() -> None:
     workflow = yaml.safe_load(
         (WORKFLOWS / "merge-delta-review.yaml").read_text(encoding="utf-8")
     )
-    steps = next(iter(workflow["jobs"].values()))["steps"]
-    model = next(
-        i for i, s in enumerate(steps) if "claude_args" in (s.get("with") or {})
+    steps = workflow["jobs"]["review"]["steps"]
+    review = next(step for step in steps if step.get("id") == "review")
+    assert review["env"]["REQUIRE_REVIEW"] == "true"
+    args = shlex.split(_expand(review["with"]["claude_args"]))
+    schema = json.loads(args[args.index("--json-schema") + 1])
+    assert schema["required"] == ["review"]
+    assert schema["properties"]["review"]["type"] == "string"
+    assert not any(
+        tool in args[args.index("--allowedTools") + 1] for tool in ("Edit", "Write")
     )
+    stage = next(step for step in steps if step.get("id") == "stage_review")
+    assert (
+        stage["env"]["EXECUTION_FILE"] == "${{ steps.review.outputs.execution_file }}"
+    )
+    assert stage["env"]["REVIEW_OUTCOME"] == "${{ steps.review.outcome }}"
     assert any(
-        ": >" in s.get("run", "") and 'merge-review.md"' in s["run"]
-        for s in steps[:model]
+        step.get("with", {}).get("path") == review["env"]["REVIEW_TRACE"]
+        and "always()" in step["if"]
+        for step in steps
     )
