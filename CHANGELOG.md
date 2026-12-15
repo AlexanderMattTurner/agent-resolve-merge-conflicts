@@ -15,6 +15,14 @@ tag (`v1`) to the same commit, and folds the pending fragments into a new dated
 
 ## Unreleased
 
+## [1.48.9] - 2026-12-15
+
+### Fixed
+
+- When the pull request deletes a manifest and its lockfile while the base changes both, the resolver now identifies both files for review instead of suggesting a lock command that cannot run.
+- The merge-delta reviewer skips merges the default branch already holds, and always writes its verdict file.
+- Both reviewers no longer get the Bash tool, so a reviewer that calls it no longer ends with no verdict.
+
 ## [1.48.8] - 2026-12-15
 
 ### Fixed
