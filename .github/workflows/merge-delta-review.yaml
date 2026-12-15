@@ -292,10 +292,13 @@ jobs:
           # Each absolute rule carries a leading slash of its own, because the
           # expansion supplies only the second: one slash anchors the pattern at
           # the CLI's own cwd, so the rule parses and then matches nothing.
+          # Bash is removed, not only unallowed: an offered tool the model calls
+          # is denied, and the run ends with no verdict.
           claude_args: >-
             --setting-sources user
             --json-schema '{"type":"object","properties":{"review":{"type":"string","description":"The complete Markdown verdict in the requested format"}},"required":["review"],"additionalProperties":false}'
             --allowedTools "Read(./**),Read(/${{ runner.temp }}/pr-input/merge-delta.txt),Read(/${{ steps.resolver.outputs.prompts }}/**)"
+            --disallowedTools Bash
             --add-dir "${{ runner.temp }}/pr-input"
             --add-dir "${{ steps.resolver.outputs.prompts }}"
           prompt: |
