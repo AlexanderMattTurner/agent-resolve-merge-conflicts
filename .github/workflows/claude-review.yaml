@@ -455,9 +455,12 @@ jobs:
           # but with an explicit --allowedTools list a path still needs a matching
           # Read(...) grant, and merge-delta.txt lives there — untrusted_input only
           # NAMES that file, so the model has to read it itself or review nothing.
+          # Bash is removed, not only unallowed: an offered tool the model calls
+          # is denied, and the run ends with no verdict.
           claude_args: >-
             --setting-sources user
             --allowedTools "Read(./**),Read(/${{ runner.temp }}/pr-input/merge-delta.txt),Read(/${{ runner.temp }}/pr-input/merge-review.md),Edit(/${{ runner.temp }}/pr-input/merge-review.md)"
+            --disallowedTools Bash
             --add-dir "${{ runner.temp }}/pr-input"
           prompt: |
             You are the merge-delta reviewer for PR #${{ github.event.pull_request.number }} in ${{ github.repository }}.

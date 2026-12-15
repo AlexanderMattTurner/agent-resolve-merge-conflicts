@@ -172,3 +172,15 @@ def test_merge_reviewer_returns_its_verdict_without_a_write_grant() -> None:
         and "always()" in step["if"]
         for step in steps
     )
+
+
+@pytest.mark.parametrize(("name", "step"), STEPS, ids=IDS)
+def test_a_step_that_grants_no_bash_removes_the_tool(name: str, step: dict) -> None:
+    """The defect this pins: Bash stayed offered with no rule allowing it. The
+    reviewer called it, every call was denied, and the run ended with no verdict."""
+    args = shlex.split(step["claude_args"])
+    allowed = args[args.index("--allowedTools") + 1] if "--allowedTools" in args else ""
+    if "Bash" in allowed:
+        pytest.skip(f"{name} grants Bash")
+    assert "--disallowedTools" in args, f"{name} offers Bash and allows none of it"
+    assert "Bash" in args[args.index("--disallowedTools") + 1].split(",")
