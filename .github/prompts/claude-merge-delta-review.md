@@ -222,11 +222,10 @@ manifest is what you judge — see the annotation above.
 
 ## Output
 
-Write your review as GitHub-Flavored Markdown to the `merge-review.md` path the
-caller gives you — nothing else, and write it with the file-edit tools: **Bash is
-not granted and every Bash call is denied**, so a run that shells out for its
-output ends with no review written. Do not post comments, resolve threads, push,
-or edit the PR; a later step posts your text.
+Return GitHub-Flavored Markdown through the channel the caller specifies.
+When the caller requests structured output, put the verdict in the `review`
+field. When the caller names a file to write, use the file-edit tools.
+Do not run shell commands, post comments, resolve threads, push, or edit the PR.
 
 Your review is **advisory**: it is posted for a human to read, and it does not by
 itself block the merge. That is not licence to soften a real finding — a

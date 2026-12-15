@@ -10,6 +10,7 @@ settled. The failure is silent — a wrong base reviews the wrong merges and
 nothing goes red — so the assertion is on which shas the renderer covered.
 """
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -133,7 +134,7 @@ def _run(stack: dict[str, object], tmp_path: Path, base_ref: str) -> list[str]:
         text=True,
         check=False,
         env={
-            "PATH": f"{bin_dir}:/usr/bin:/bin:/usr/local/bin",
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
             "PR": "7",
             "GH_REPO": "owner/name",
             "GH_TOKEN": "t",
