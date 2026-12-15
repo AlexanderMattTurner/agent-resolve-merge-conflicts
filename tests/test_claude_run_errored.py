@@ -8,7 +8,7 @@ GitHub allowance.
 Drives the real script as a subprocess and asserts the GITHUB_OUTPUT values, with `gh`
 and `sleep` stubbed on PATH.
 
-# covers: .github/resolver/claude-run-errored.sh
+# covers: .github/resolver/claude-run-errored.sh, .github/resolver/trace-claude-attempt.py
 """
 
 import json
@@ -234,3 +234,184 @@ def test_the_stop_annotation_is_one_line_naming_githubs_message(
     assert REFUSAL in annotation
     assert "x-github-request-id" not in proc.stderr
     assert "HTTP/2.0" not in proc.stderr
+
+
+def test_attempt_trace_pairs_results_without_exposing_inputs(tmp_path: Path) -> None:
+    private = "SECRET\n::error::secret"
+    calls = [
+        {"type": "tool_use", "id": private, "name": "Read", "input": private},
+        {"type": "tool_use", "id": "b", "name": "Bash"},
+        {"type": "tool_use", "id": "c", "name": private},
+    ]
+    replies = [
+        {"type": "tool_result", "tool_use_id": "b", "is_error": True},
+        {"type": "tool_result", "tool_use_id": private, "content": private},
+    ]
+    log = write_log(
+        tmp_path,
+        [
+            {"type": "assistant", "message": {"content": calls, "error": private}},
+            {"type": "user", "message": {"content": replies}},
+            {
+                "type": "assistant",
+                "error": "rate_limit",
+                "message": {"content": [{"type": "thinking", "thinking": private}]},
+            },
+            {
+                "type": "result",
+                "is_error": True,
+                "subtype": "error_max_turns",
+                "result": private,
+                "errors": [private],
+                "num_turns": 3,
+                "permission_denials": [
+                    {"tool_name": "Bash", "tool_use_id": "b", "tool_input": private}
+                ],
+            },
+        ],
+    )
+    proc = decide(tmp_path, EXECUTION_FILE=str(log), CLAUDE_RUNG="2")
+    assert proc.returncode == 0
+    assert "SECRET" not in proc.stdout + proc.stderr
+    events = [json.loads(line) for line in proc.stdout.splitlines()]
+    assert events and all(event["rung"] == 2 for event in events)
+    assert [(e["event"], e.get("call"), e.get("tool")) for e in events] == [
+        ("call", 1, "Read"),
+        ("call", 2, "Bash"),
+        ("call", 3, "other"),
+        ("error", 2, "Bash"),
+        ("ok", 1, "Read"),
+        ("assistant_error", None, None),
+        ("denial", 2, "Bash"),
+        ("result", None, None),
+        ("unanswered", 3, "other"),
+    ]
+    assert events[5]["kind"] == "rate_limit"
+    assert events[7]["kind"] == "error_max_turns"
+    assert events[7]["turns"] == 3
+
+
+@pytest.mark.parametrize(
+    ("payload", "event"),
+    [
+        ("", "missing_log"),
+        ("{broken", "invalid_log"),
+        ("[]", "missing_result"),
+        ('{"type":"result","subtype":"success","is_error":false}', "result"),
+    ],
+)
+def test_every_attempt_reports_its_outcome(
+    tmp_path: Path, payload: str, event: str
+) -> None:
+    log = tmp_path / "execution.json"
+    log.write_text(payload, encoding="utf-8")
+    proc = decide(tmp_path, EXECUTION_FILE=str(log), CLAUDE_RUNG="1")
+    assert proc.returncode == 0
+    trace = json.loads(proc.stdout)
+    assert trace["event"] == event
+    if event == "result":
+        assert trace["kind"] == "success"
+        assert trace["is_error"] is False
+
+
+@pytest.mark.parametrize("review", [None, 1, {}, "", " \t\n"])
+def test_only_review_callers_retry_a_missing_verdict(
+    tmp_path: Path, review: object
+) -> None:
+    result = {
+        "type": "result",
+        "subtype": "success",
+        "is_error": False,
+        "structured_output": {"review": review},
+    }
+    log = write_log(tmp_path, [result])
+    assert run_decider(tmp_path, EXECUTION_FILE=str(log))["errored"] == "false"
+    proc = decide(tmp_path, EXECUTION_FILE=str(log), REQUIRE_REVIEW="true")
+    assert proc.returncode == 0
+    assert "structured_output.review" in proc.stderr
+    assert "errored=true" in (tmp_path / "github_output").read_text().splitlines()[-4:]
+
+
+def test_review_reads_the_last_result(tmp_path: Path) -> None:
+    result = {"type": "result", "subtype": "success", "is_error": False}
+    reviewed = {**result, "structured_output": {"review": "OK"}}
+    for events, expected in [
+        ([reviewed, result], "true"),
+        ([result, reviewed], "false"),
+    ]:
+        log = write_log(tmp_path, events)
+        assert (
+            run_decider(tmp_path, EXECUTION_FILE=str(log), REQUIRE_REVIEW="true")[
+                "errored"
+            ]
+            == expected
+        )
+
+
+def test_trace_reports_action_denial_summary_without_raw_names(tmp_path: Path) -> None:
+    result = {
+        "type": "result",
+        "is_error": True,
+        "api_error_status": 429,
+        "permission_denials_count": 3,
+        "permission_denied_tools": ["Read", "SECRET"],
+        "subtype": "SECRET",
+        "num_turns": "SECRET",
+    }
+    log = write_log(tmp_path, result)
+    proc = decide(tmp_path, EXECUTION_FILE=str(log), CLAUDE_RUNG="3")
+    assert proc.returncode == 0
+    assert "SECRET" not in proc.stdout + proc.stderr
+    first, second, summary = map(json.loads, proc.stdout.splitlines())
+    assert (first["tool"], second["tool"]) == ("Read", "other")
+    assert summary["denials"] == 3
+    assert summary["api_status"] == 429
+
+
+@pytest.mark.parametrize(
+    ("review", "state"), [(None, "missing"), (" \n", "blank"), ("SECRET", "present")]
+)
+def test_trace_identifies_review_reads_without_paths(
+    tmp_path: Path, review, state: str
+) -> None:
+    calls = [
+        {"type": "tool_use", "name": "Read", "input": {"file_path": f"/SECRET/{name}"}}
+        for name in ("merge-delta.txt", "claude-merge-delta-review.md", "SECRET")
+    ]
+    calls.append({"type": "tool_use", "name": "Workflow"})
+    log = write_log(
+        tmp_path,
+        [
+            {"type": "assistant", "message": {"content": calls}},
+            {"type": "result", "structured_output": {"review": review}},
+        ],
+    )
+    proc = decide(tmp_path, EXECUTION_FILE=str(log), CLAUDE_RUNG="3")
+    assert proc.returncode == 0
+    assert "SECRET" not in proc.stdout + proc.stderr
+    events = list(map(json.loads, proc.stdout.splitlines()))
+    assert [e["target"] for e in events[:3]] == [
+        "merge-delta.txt",
+        "reviewer_prompt",
+        "other",
+    ]
+    assert events[3]["tool"] == "Workflow"
+    assert events[4]["structured_review"] == state
+
+
+def test_retry_preserves_all_attempts_in_the_download(tmp_path: Path) -> None:
+    trace = tmp_path / "attempts.jsonl"
+    for rung in ("1", "2"):
+        log = write_log(
+            tmp_path, {"type": "result", "result": "SECRET", "is_error": rung == "1"}
+        )
+        run = decide(
+            tmp_path, EXECUTION_FILE=str(log), CLAUDE_RUNG=rung, REVIEW_TRACE=str(trace)
+        )
+        assert run.returncode == 0
+    content = trace.read_text(encoding="utf-8")
+    assert "SECRET" not in content
+    assert [
+        (entry["rung"], entry["is_error"])
+        for entry in map(json.loads, content.splitlines())
+    ] == [(1, True), (2, False)]
