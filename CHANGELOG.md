@@ -15,6 +15,12 @@ tag (`v1`) to the same commit, and folds the pending fragments into a new dated
 
 ## Unreleased
 
+## [1.48.8] - 2026-12-15
+
+### Fixed
+
+- The merge reviewer now returns a structured verdict. The workflow retries missing answers, writes the sanitized review and publishes diagnostics for each attempt.
+
 ## [1.48.7] - 2026-12-14
 
 ### Fixed
