@@ -53,7 +53,7 @@ if [[ -n "${EXECUTION_FILE:-}" && -s "$EXECUTION_FILE" ]]; then
   if ! jq -e "${result_jq} | .is_error == true" "$EXECUTION_FILE" >/dev/null; then
     if [[ "${REQUIRE_REVIEW:-}" == "true" ]] &&
       ! jq -ef "$(dirname "${BASH_SOURCE[0]}")/merge-review.jq" "$EXECUTION_FILE" >/dev/null; then
-      echo "::warning::Claude returned no nonblank structured_output.review. This attempt failed." >&2
+      echo "::warning::The reviewer must read the delta and return a nonblank structured_output.review. This attempt failed." >&2
     else
       errored=false
     fi

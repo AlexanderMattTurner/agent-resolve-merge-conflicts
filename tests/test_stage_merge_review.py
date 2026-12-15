@@ -7,6 +7,7 @@ import subprocess
 import pytest
 import yaml
 
+from tests._merge_review_events import read_events
 from tests._helpers import REPO_ROOT
 
 WORKFLOW = REPO_ROOT / ".github/workflows/merge-delta-review.yaml"
@@ -16,7 +17,7 @@ STAGE = next(step for step in STEPS if step.get("id") == "stage_review")
 
 def stage(tmp_path, result, *, deltas="true", outcome="success"):
     execution = tmp_path / "execution.json"
-    execution.write_text(json.dumps([{"type": "assistant"}, result]), encoding="utf-8")
+    execution.write_text(json.dumps([*read_events(tmp_path), result]), encoding="utf-8")
     output = tmp_path / "outputs"
     # The node sanitizer has its own suite. Simulate a stripped invisible character.
     scripts = tmp_path / "scripts"
@@ -34,7 +35,7 @@ def stage(tmp_path, result, *, deltas="true", outcome="success"):
             "EXECUTION_FILE": str(execution),
             "HAD_DELTAS": deltas,
             "REVIEW_OUTCOME": outcome,
-            "REVIEW": str(tmp_path / "missing.md"),
+            "RUNNER_TEMP": str(tmp_path),
             "STAGE_DIR": str(tmp_path),
             "GITHUB_OUTPUT": str(output),
         },

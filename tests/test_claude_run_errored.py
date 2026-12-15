@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 
 from tests._gh_stub import refusal_body
+from tests._merge_review_events import read_events
 from tests._helpers import REPO_ROOT, write_exe
 
 SCRIPT = REPO_ROOT / ".github" / "resolver" / "claude-run-errored.sh"
@@ -324,12 +325,20 @@ def test_only_review_callers_retry_a_missing_verdict(
         "is_error": False,
         "structured_output": {"review": review},
     }
-    log = write_log(tmp_path, [result])
+    log = write_log(tmp_path, [*read_events(tmp_path), result])
     assert run_decider(tmp_path, EXECUTION_FILE=str(log))["errored"] == "false"
-    proc = decide(tmp_path, EXECUTION_FILE=str(log), REQUIRE_REVIEW="true")
+    proc = decide(
+        tmp_path,
+        EXECUTION_FILE=str(log),
+        REQUIRE_REVIEW="true",
+        RUNNER_TEMP=str(tmp_path),
+    )
     assert proc.returncode == 0
     assert "structured_output.review" in proc.stderr
-    assert "errored=true" in (tmp_path / "github_output").read_text().splitlines()[-4:]
+    assert (
+        "errored=true"
+        in (tmp_path / "github_output").read_text(encoding="utf-8").splitlines()[-4:]
+    )
 
 
 def test_review_reads_the_last_result(tmp_path: Path) -> None:
@@ -339,11 +348,14 @@ def test_review_reads_the_last_result(tmp_path: Path) -> None:
         ([reviewed, result], "true"),
         ([result, reviewed], "false"),
     ]:
-        log = write_log(tmp_path, events)
+        log = write_log(tmp_path, [*read_events(tmp_path), *events])
         assert (
-            run_decider(tmp_path, EXECUTION_FILE=str(log), REQUIRE_REVIEW="true")[
-                "errored"
-            ]
+            run_decider(
+                tmp_path,
+                EXECUTION_FILE=str(log),
+                REQUIRE_REVIEW="true",
+                RUNNER_TEMP=str(tmp_path),
+            )["errored"]
             == expected
         )
 
@@ -415,3 +427,29 @@ def test_retry_preserves_all_attempts_in_the_download(tmp_path: Path) -> None:
         (entry["rung"], entry["is_error"])
         for entry in map(json.loads, content.splitlines())
     ] == [(1, True), (2, False)]
+
+
+def test_review_retries_without_a_successful_read_of_the_rendered_delta(tmp_path):
+    result = {
+        "type": "result",
+        "subtype": "success",
+        "is_error": False,
+        "structured_output": {"review": "No suspicious changes."},
+    }
+    for events in [
+        [],
+        read_events(tmp_path, failed=True),
+        read_events(tmp_path, filename="another.txt"),
+        read_events(tmp_path, reply_id="unrelated"),
+        read_events(tmp_path)[:1],
+    ]:
+        log = write_log(tmp_path, [*events, result])
+        assert (
+            run_decider(
+                tmp_path,
+                EXECUTION_FILE=str(log),
+                REQUIRE_REVIEW="true",
+                RUNNER_TEMP=str(tmp_path),
+            )["errored"]
+            == "true"
+        )
