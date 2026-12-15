@@ -331,7 +331,7 @@ work no shard can do from inside this file.
 
 
 def relocation_notice(
-    moved: "Relocation | None", writable: tuple[str, ...] = ()
+    moved: "Relocation | None", writable: tuple[str, ...] = (), nonce: str = ""
 ) -> str:
     """The extra guidance for a shard whose file is a relocation stub, and the
     empty string for every other shard — so the caller passes what it has rather
@@ -344,7 +344,13 @@ def relocation_notice(
         "stub_side": inline_path(moved.stub_side),
         "stranded_side": inline_path(moved.stranded_side),
     }
-    return _RELOCATION_TEMPLATE.format(port=port.format(**fields), **fields)
+    # A SECTION move carries the stranded side's edits, so the shard ports a few
+    # lines instead of comparing hundreds by eye.
+    edits = moved.edits and (
+        f"\n{fields['stranded_side']}'s edits to the moved code, as a diff of the base:\n\n"
+        + fenced(nonce, "moved edits", moved.edits)
+    )
+    return _RELOCATION_TEMPLATE.format(port=port.format(**fields), **fields) + edits
 
 
 def shard_prompt(
@@ -362,10 +368,7 @@ def shard_prompt(
     shown = inline_path(file)
     return guarded(
         nonce,
-        (
-            "file path",
-            "history",
-        ),
+        ("file path", "history", *(("moved edits",) if moved and moved.edits else ())),
         f"""This working tree is mid-merge: `git merge` of the base branch into
 PR #{pr_number} left conflict markers in several files. Exactly ONE of
 them is yours:
@@ -389,7 +392,7 @@ Resolve every conflict in that file:
   correct, safe outcome, far better than guessing.
 
 {decline_notice(decline_path)}
-{relocation_notice(moved, writable)}{widened_notice(writable, listing)}{move_artifact_notice(parents)}
+{relocation_notice(moved, writable, nonce)}{widened_notice(writable, listing)}{move_artifact_notice(parents)}
 What each side did to `{shown}` since the merge base, newest first. Use it to
 read INTENT — above all, whether a side that dropped a region meant to (a
 revert, a deliberate removal) or simply never had it, which the merged text

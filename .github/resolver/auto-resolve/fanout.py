@@ -353,7 +353,9 @@ class Fanout:
         self.work = []
         self.followers = {}
         self.moved = {}
-        self.relocated = relocations(self.files, self.modify_delete | self.sidecar)
+        self.relocated = relocations(
+            self.files, self.modify_delete | self.sidecar, sections=True
+        )
         for file in self.files:
             whole = file in self.modify_delete or file in self.relocated
             # Never a SIDECAR path: the re-cut is written back to the worktree,
