@@ -18,6 +18,7 @@ not what the runner expands it to.
 """
 
 import re
+import shlex
 
 import pytest
 import yaml
@@ -159,3 +160,16 @@ def test_the_review_file_exists_before_the_edit_only_reviewer_runs() -> None:
         ": >" in s.get("run", "") and 'merge-review.md"' in s["run"]
         for s in steps[:model]
     )
+
+
+def test_merge_delta_reviewer_excludes_bash() -> None:
+    """A denied tool still costs a turn each time the reviewer tries it."""
+    args = [
+        shlex.split(_expand(step["claude_args"]))
+        for name, step in STEPS
+        if name.startswith("merge-delta-review.yaml:")
+    ]
+    assert args
+    for argv in args:
+        assert "--disallowedTools" in argv
+        assert argv[argv.index("--disallowedTools") + 1] == "Bash"
