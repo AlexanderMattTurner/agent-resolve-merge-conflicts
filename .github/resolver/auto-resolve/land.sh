@@ -635,11 +635,13 @@ if [[ -f "${BUNDLE_DIR}/declined" ]]; then
 fi
 # A path a `delete` verdict removed while another file still names it. That caller
 # merged cleanly, so no shard moved it and the PR's diff shows nothing there. The
-# refusal before the push reads this sidecar too, so these lines reach only that report.
+# refusal before the push renders this note.
+dangling_note=""
 if [[ -f "${BUNDLE_DIR}/dangling" ]]; then
+  dangling_note=$'\n\n**Deleted path(s) another file still names**:\n'
   while IFS=$'\t' read -r f caller; do
     [[ -n "$f" ]] || continue
-    dn_lines+=("\`${f}\` — the resolver honoured its deletion, but \`${caller}\` still names it and merged cleanly, so nothing moved it; point that caller at whatever replaced \`${f}\` before merging")
+    dangling_note+="- \`${f}\` — the resolver honoured its deletion, but \`${caller}\` still names it and merged cleanly, so nothing moved it; point that caller at whatever replaced \`${f}\`"$'\n'
   done <"${BUNDLE_DIR}/dangling"
 fi
 # The generated files this run's generator failed on. bundle.py lands the rest only
@@ -918,7 +920,7 @@ fi
 # branch. Each names a break that this PR's own diff does not show, and green CI
 # cannot read it. The run posts the report and leaves the branch unchanged.
 refused=""
-[[ -f "${BUNDLE_DIR}/dangling" ]] && refused+="${refused:+; }a deleted path that another file still names"
+[[ -n "$dangling_note" ]] && refused+="${refused:+; }a deleted path that another file still names"
 [[ ${#ns_lines[@]} -gt 0 ]] && refused+="${refused:+; }a line that neither side wrote"
 [[ -n "$post_merge_note" ]] && refused+="${refused:+; }a post-merge check that failed or reached no verdict"
 if [[ -n "$refused" ]]; then
@@ -937,7 +939,7 @@ if [[ -n "$refused" ]]; then
       echo "::warning::could not repeat the post-merge check finding on issue #${AUTO_RESOLVE_POST_MERGE_ISSUE}; it is in PR #${PR}'s comment." # echo-fallback-ok: a GitHub warning annotation on stdout, not a value; the refusal below still reports the finding on the PR
   fi
   fail "the bundle flags this resolution: ${refused}" \
-    "the resolution carries ${refused}, so it was not pushed and \`${HEAD_REF}\` is unchanged.${declined_note}${neither_side_note}${post_merge_note}"
+    "the resolution carries ${refused}, so it was not pushed and \`${HEAD_REF}\` is unchanged.${dangling_note}${neither_side_note}${post_merge_note}"
 fi
 
 # The push has to advance HEAD, and both the base top-up below and push_retrying_races merge a new tip into it — all three need the merge checked out.
