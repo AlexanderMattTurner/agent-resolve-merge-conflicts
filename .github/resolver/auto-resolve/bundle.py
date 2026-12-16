@@ -985,7 +985,8 @@ class Bundle(
         out-of-conflict write. `rewrote-outside-conflict`, `wrote-neither-side` and
         `contradictory-merge` are the sidecars `land` cannot re-derive, so none may
         fail open: `land` checks every field against the shapes written here before
-        quoting it, and only ever turns auto-merge off on what it reads.
+        quoting it, and only ever turns auto-merge off or refuses the push on what
+        it reads.
         `rung` comes from the trusted workflow's own `||` walk over step outputs,
         and `land` re-checks it against the fixed `1`-`7`/`api` set before quoting
         it, so this file can carry a wrong label and nothing else.

@@ -8,19 +8,14 @@ reddening pytest, pyright and kcov together). The caller names the command
 through the workflow's `post-merge-check-command` input. A caller that names none
 gets `merged-syntax-check.py`, which parses every file the merge brought in.
 
-A finding the check REPORTS does not refuse the resolution. The resolution lands on
-the pull request's own head, so its own checks read exactly this tree and report the
-same finding, on a branch whose conflict is already resolved. Refusing throws the
-resolve away and hands a human the conflict AND the finding. The same holds for a
-budget that runs out, a check that reached no verdict, or a check that WRITES: the
-write is reverted instead (agent-glovebox#6031).
+A failed check, a budget that runs out and a check that reached no verdict each
+return a finding, and `land` refuses to push a resolution that carries one. A check
+that WRITES is no finding: the write is reverted instead (agent-glovebox#6031).
 
 `run` RETURNS the finding rather than publishing it. The sticky pull-request comment
-belongs to whichever job ends the run, and `land` rewrites it unconditionally on the
-push path — the one path this reports on — so a comment written here is overwritten
-minutes later and the author reads "auto-resolved" and nothing else. The caller puts
-the returned text in the bundle, beside `carried-hook-failed`, and `land` renders it
-into the comment it does write.
+belongs to whichever job ends the run, so a comment written here is overwritten
+minutes later. The caller puts the returned text in the bundle, beside
+`carried-hook-failed`, and `land` renders it into the refusal it posts.
 """
 
 import os
@@ -451,9 +446,9 @@ def run(
 ) -> str:
     """Run the caller's check over the merged tree, and RETURN what it finds.
 
-    Empty when the check passed or ran nowhere. Nothing it reports refuses: a
-    check that wrote has its write reverted, and one that reached no verdict is a
-    finding that says so. A FORK head runs none: the command is a script that
+    Empty when the check passed or ran nowhere. A check that wrote has its write
+    reverted, and one that reached no verdict is a finding that says so; `land`
+    refuses to push any finding. A FORK head runs none: the command is a script that
     head's manifest defines, and the resolve job holds every model credential.
     An unset command runs `_DEFAULT_CHECK`, which only parses the merged files.
     ``repair`` is one bounded model pass over the merged tree: given the check's
@@ -591,7 +586,7 @@ def _finding(
     warning: str,
     comment: str,
     done: subprocess.CompletedProcess,
-    headline: str = "and something in the merged tree still needs your attention",
+    headline: str = "because something in the merged tree still needs your attention",
 ) -> str:
     """The note `land` publishes, and the job-log warning that names it now.
 
@@ -602,9 +597,9 @@ def _finding(
     sys.stdout.flush()
     report = report_block(done.stdout + done.stderr)
     return (
-        f"⚠️ **Auto-resolve pushed this resolution, {headline}** — {comment} The "
-        "conflict is resolved; this finding is not, and the pull request's own "
-        "checks will report it too." + (f"\n\n{report}" if report else "") + "\n"
+        f"⚠️ **Auto-resolve did not push this resolution, {headline}** — {comment}"
+        + (f"\n\n{report}" if report else "")
+        + "\n"
     )
 
 
@@ -666,12 +661,9 @@ def _prior_stands(named: str, prior: str) -> str:
 
 
 def _overran(named: str) -> str:
-    """A check that outlived its budget: a finding, never a refusal.
+    """A check that outlived its budget: a finding, so `land` pushes nothing.
 
-    Refusing would throw away a resolution the model has already been billed for,
-    over a check that said nothing about the merge. The resolution lands on the
-    pull request's own head, so the pull request's checks run this same command
-    with the whole job to themselves and report whatever it would have found."""
+    Nothing read the merged tree as a program, so nothing says it runs."""
     budget = _budget_seconds()
     print(
         f"::warning::the caller's post-merge check (`{named}`) did not finish, so "
@@ -679,13 +671,12 @@ def _overran(named: str) -> str:
     )
     sys.stdout.flush()
     return (
-        "⚠️ **Auto-resolve pushed this resolution without running the post-merge "
-        f"check to completion** — `{named}` ran out of time, so nothing read this "
+        "⚠️ **Auto-resolve did not push this resolution, because its post-merge "
+        f"check did not finish** — `{named}` ran out of time, so nothing read this "
         f"merge as a program. Its ceiling is {budget:g}s (`{_BUDGET_ENV}`). Every "
         "invocation in one resolve shares that ceiling, and the resolve job's own "
-        "remaining wall clock caps it. The conflict is resolved, and this pull "
-        "request's own checks report what the check would have found. Raise that "
-        "budget if this command needs longer.\n"
+        "remaining wall clock caps it. Raise that budget if this command needs "
+        "longer.\n"
     )
 
 
@@ -803,15 +794,13 @@ def _revert_a_write(
 
 
 def _no_verdict(named: str, done: subprocess.CompletedProcess) -> str:
-    """A check that never reached a verdict: a finding, never a refusal.
+    """A check that never reached a verdict: a finding, so `land` pushes nothing.
 
-    `_overran`'s trade, for the same reason. The check said nothing about the
-    merge, and the pull request's own checks run the same command over the pushed
-    tree. A refusal threw away a resolution the model was billed for, and left the
-    head unmarked, so the next scan billed the model again for it. The report is
-    quoted, never classified: it can be a real break the check found before it
-    died (agent-glovebox#6044) or only its own setup failing, such as a download
-    that answered 504.
+    `_overran`'s case: nothing read the merged tree as a program. Returned rather
+    than raised, so `land` posts the report and the head keeps its attempt mark,
+    which bounds a retry. The report is quoted, never classified: it can be a real
+    break the check found before it died (agent-glovebox#6044) or only its own
+    setup failing, such as a download that answered 504.
     """
     return _finding(
         f"the caller's post-merge check (`{named}`) exited {done.returncode} "
@@ -822,7 +811,7 @@ def _no_verdict(named: str, done: subprocess.CompletedProcess) -> str:
         "that fault is real. If it shows only setup steps that failed, fix the "
         "check's provisioning.",
         done,
-        headline="but its post-merge check reached no verdict",
+        headline="because its post-merge check reached no verdict",
     )
 
 

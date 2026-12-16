@@ -634,7 +634,8 @@ if [[ -f "${BUNDLE_DIR}/declined" ]]; then
   done <"${BUNDLE_DIR}/declined"
 fi
 # A path a `delete` verdict removed while another file still names it. That caller
-# merged cleanly, so no shard moved it and the PR's diff shows nothing there.
+# merged cleanly, so no shard moved it and the PR's diff shows nothing there. The
+# refusal before the push reads this sidecar too, so these lines reach only that report.
 if [[ -f "${BUNDLE_DIR}/dangling" ]]; then
   while IFS=$'\t' read -r f caller; do
     [[ -n "$f" ]] || continue
@@ -746,10 +747,9 @@ for kind in carried resolved; do
 done
 
 # The caller's post-merge check read the merged tree as a PROGRAM and found something
-# git reports no conflict for. The resolve job cannot say it: the block below rewrites
-# the sticky comment unconditionally on this very path, so the finding rides the bundle
-# and is rendered here. Auto-merge stays as it is — the finding is about the merged
-# tree, which this pull request's own required checks read and red on themselves.
+# git reports no conflict for, or reached no verdict. The resolve job does not own the
+# sticky comment, so the finding rides the bundle and the refusal before the push
+# renders it.
 post_merge_note=""
 if [[ -f "${BUNDLE_DIR}/post-merge-check-failed" ]]; then
   post_merge_note=$'\n\n'"$(cat "${BUNDLE_DIR}/post-merge-check-failed")"
@@ -864,7 +864,7 @@ if [[ ${#os_lines[@]} -gt 0 ]]; then
   HOLD_REASONS+=("an out-of-conflict rewrite")
 fi
 
-# Lines the resolution wrote INSIDE a conflict region that neither side of that region carries. The resolve job's own comparison against the mechanical merge is the only thing that sees them: git merged the file, so this PR's diff shows the region as resolved and says nothing about where the text came from. Auto-merge goes off for the reason the out-of-conflict note turns it off.
+# Lines the resolution wrote INSIDE a conflict region that neither side of that region carries. The resolve job's own comparison against the mechanical merge is the only thing that sees them: git merged the file, so this PR's diff shows the region as resolved and says nothing about where the text came from. The refusal before the push renders this note.
 neither_side_note=""
 ns_lines=()
 read_range_report "${BUNDLE_DIR}/wrote-neither-side" "$_NEITHER_SIDE_RANGES" \
@@ -874,10 +874,9 @@ if [[ ${#ns_lines[@]} -gt 0 ]]; then
   for line in "${ns_lines[@]}"; do
     neither_side_note+="- ${line}"$'\n'
   done
-  HOLD_REASONS+=("a line neither side wrote")
 fi
 
-# Findings where every line traces to a parent and the merge is still wrong: a name left with no reader, a line every parent's own commit deleted, a statement kept beside its negation, a call the merge left undefined, a shell function the merge left with no caller, or one parent's file taken whole while the other changed it. The neither-side report passes every one of them, and the delta review reads a delta in which nothing is new — only running the program, or reading the dropped side, sees them. Auto-merge goes off for the reason the neither-side note turns it off.
+# Findings where every line traces to a parent and the merge is still wrong: a name left with no reader, a line every parent's own commit deleted, a statement kept beside its negation, a call the merge left undefined, a shell function the merge left with no caller, or one parent's file taken whole while the other changed it. The neither-side report passes every one of them, and the delta review reads a delta in which nothing is new — only running the program, or reading the dropped side, sees them. Auto-merge goes off for the reason the out-of-conflict note turns it off.
 contradiction_note=""
 cm_lines=()
 read_contradiction_report "${BUNDLE_DIR}/contradictory-merge" cm_lines
@@ -913,6 +912,32 @@ if [[ ${#outside[@]} -gt 0 ]]; then
   for line in "${outside_detail[@]}"; do
     outside_note+="- ${line}"$'\n'
   done
+fi
+
+# INVARIANT — a merge the bundle flags with one of these findings never reaches the
+# branch. Each names a break that this PR's own diff does not show, and green CI
+# cannot read it. The run posts the report and leaves the branch unchanged.
+refused=""
+[[ -f "${BUNDLE_DIR}/dangling" ]] && refused+="${refused:+; }a deleted path that another file still names"
+[[ ${#ns_lines[@]} -gt 0 ]] && refused+="${refused:+; }a line that neither side wrote"
+[[ -n "$post_merge_note" ]] && refused+="${refused:+; }a post-merge check that failed or reached no verdict"
+if [[ -n "$refused" ]]; then
+  # The post-merge finding, repeated on the issue the caller named, because the sticky
+  # comment reaches nobody watching the repository as a whole. The marker line is the
+  # contract a caller aggregates on. Best-effort: the refusal below is the verdict.
+  if [[ -n "${AUTO_RESOLVE_POST_MERGE_ISSUE:-}" && -n "$post_merge_note" ]]; then
+    finding_file="$(mktemp)"
+    {
+      printf '<!-- auto-resolve-post-merge-finding pr=%s head=%s -->\n' "$PR" "$head_sha"
+      printf 'Post-merge check finding on #%s, resolution of head %s not pushed.' "$PR" "\`${head_sha}\`"
+      pr_status_comment_run_evidence
+      printf '\n%s\n' "$post_merge_note"
+    } >"$finding_file"
+    gh issue comment "$AUTO_RESOLVE_POST_MERGE_ISSUE" --body-file "$finding_file" ||
+      echo "::warning::could not repeat the post-merge check finding on issue #${AUTO_RESOLVE_POST_MERGE_ISSUE}; it is in PR #${PR}'s comment." # echo-fallback-ok: a GitHub warning annotation on stdout, not a value; the refusal below still reports the finding on the PR
+  fi
+  fail "the bundle flags this resolution: ${refused}" \
+    "the resolution carries ${refused}, so it was not pushed and \`${HEAD_REF}\` is unchanged.${declined_note}${neither_side_note}${post_merge_note}"
 fi
 
 # The push has to advance HEAD, and both the base top-up below and push_retrying_races merge a new tip into it — all three need the merge checked out.
@@ -1135,22 +1160,4 @@ if [[ -n "$BASE_CONFLICT_TIP" ]]; then
   base_moved_note=$'\n\n⚠️ **The base moved again** — `'"${base_name}"$'` advanced to `'"${BASE_CONFLICT_TIP}"$'` while this resolution ran, and those newer commits conflict with this branch. This push lands the resolution against the base commit it was made for, so only the newer commits are left to resolve; the next conflict scan takes them.'
 fi
 
-pr_status_comment_set "$PR" "${body}${base_moved_note}${fork_note}${protected_note}${declined_note}${seam_note}${deleted_note}${unverified_note}${hook_note}${post_merge_note}${slow_run_note}${modify_delete_note}${dropped_edit_note}${outside_note}${widened_note}${outside_span_note}${neither_side_note}${contradiction_note}"
-
-# The post-merge check's finding, repeated on the issue the caller named. The sticky
-# comment above is per pull request, so a finding there
-# reaches nobody watching the repository as a whole, and an abandoned draft hides it.
-# The marker line is the contract a caller aggregates on, so it carries no prose.
-# Best-effort: the resolution is already pushed.
-post_merge_issue="${AUTO_RESOLVE_POST_MERGE_ISSUE:-}"
-if [[ -n "$post_merge_issue" && -n "$post_merge_note" ]]; then
-  finding_file="$(mktemp)"
-  {
-    printf '<!-- auto-resolve-post-merge-finding pr=%s head=%s -->\n' "$PR" "$pushed_sha"
-    printf 'Post-merge check finding on #%s, resolution pushed at %s.' "$PR" "\`${pushed_sha}\`"
-    pr_status_comment_run_evidence
-    printf '\n%s\n' "$post_merge_note"
-  } >"$finding_file"
-  gh issue comment "$post_merge_issue" --body-file "$finding_file" ||
-    echo "::warning::could not repeat the post-merge check finding on issue #${post_merge_issue}; it is in PR #${PR}'s comment." # echo-fallback-ok: a GitHub warning annotation on stdout, not a value; the resolution is already pushed and the finding is in the PR comment
-fi
+pr_status_comment_set "$PR" "${body}${base_moved_note}${fork_note}${protected_note}${declined_note}${seam_note}${deleted_note}${unverified_note}${hook_note}${slow_run_note}${modify_delete_note}${dropped_edit_note}${outside_note}${widened_note}${outside_span_note}${contradiction_note}"

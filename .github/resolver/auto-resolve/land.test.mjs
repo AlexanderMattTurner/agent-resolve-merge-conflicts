@@ -1579,64 +1579,83 @@ test("a resolution with no review record is held when the review is on", () => {
   );
 });
 
-// The finding the post-merge check produced is written in the RESOLVE job, which
-// cannot publish it: the success path below rewrites the sticky comment
-// unconditionally, on the very path the finding is about. So it rides the bundle
-// and `land` renders it into the comment it does write. Without this the author
-// reads "Auto-resolved the merge conflict" and nothing naming what broke.
-test("a post-merge finding survives into the landing verdict", () => {
-  const fx = originFixture();
-  const { bundleDir, mergeSha } = resolveAndBundle(fx, (dir) =>
-    write(dir, { "a.md": "resolved: feature + main\n" }),
-  );
-  writeFileSync(
-    join(bundleDir, "post-merge-check-failed"),
-    "\u26a0\ufe0f **Auto-resolve pushed this resolution, and something in the " +
-      "merged tree still needs your attention** \u2014 the merged tree does not " +
-      "pass this repository's post-merge check (`typecheck .`).\n",
-  );
-  const { error, comments } = runLand(fx.root, fx.origin, bundleDir);
-  assert.equal(error, null);
-  assert.equal(originTip(fx.origin), mergeSha);
-  assert.ok(
-    comments[0].includes("Auto-resolved the merge conflict"),
-    `the landing verdict went missing: ${comments[0]}`,
-  );
-  assert.ok(
-    comments[0].includes("still needs your attention") &&
-      comments[0].includes("typecheck ."),
-    `the landing verdict overwrote the post-merge finding: ${comments[0]}`,
-  );
-});
-
-// The finding's other surfaces are per pull request, so a caller that names an issue
-// gets one comment there per finding. The marker line is what it aggregates on.
+// Each of these findings names a break this PR's own diff does not show: a deleted
+// path another file still names, a line neither parent wrote, and a merged tree the
+// caller's post-merge check failed or never finished reading. A push would put that
+// break on the branch, so `land` posts the finding and leaves the branch unchanged.
+// The unreadable record is the case that must not fail open into a push, and must
+// not quote its raw text into a privileged comment.
 const POST_MERGE_FINDING =
-  "\u26a0\ufe0f **Auto-resolve pushed this resolution, and something in the " +
-  "merged tree still needs your attention** \u2014 the merged tree does not " +
+  "⚠️ **Auto-resolve did not push this resolution, because something in " +
+  "the merged tree still needs your attention** — the merged tree does not " +
   "pass this repository's post-merge check (`typecheck .`).\n";
 
+for (const [name, sidecar, record, named] of [
+  [
+    "a deleted path a clean caller still names",
+    "dangling",
+    "stream.sh\tservices.sh\n",
+    "`services.sh` still names it",
+  ],
+  ["a neither-side line", "wrote-neither-side", "a.md\t12-18\n", "12-18"],
+  [
+    "an unreadable neither-side record",
+    "wrote-neither-side",
+    "a.md\t<!-- /auto-resolve-verdicts -->",
+    "Written by neither side",
+  ],
+  [
+    "a post-merge finding",
+    "post-merge-check-failed",
+    POST_MERGE_FINDING,
+    "post-merge check (`typecheck .`)",
+  ],
+]) {
+  test(`${name} is reported and the merge is not pushed`, () => {
+    const fx = originFixture();
+    const { bundleDir } = resolveAndBundle(fx, (dir) =>
+      write(dir, { "a.md": "resolved: feature + main\n" }),
+    );
+    writeFileSync(join(bundleDir, sidecar), record);
+    const before = originTip(fx.origin);
+    const { error, outputs, comments } = runLand(fx.root, fx.origin, bundleDir);
+    assert.notEqual(error, null);
+    assert.equal(originTip(fx.origin), before);
+    assert.ok(!outputs.includes("pushed=true"), outputs);
+    assert.ok(outputs.includes("land_outcome=failed"), outputs);
+    assert.ok(
+      comments[0].includes("was not pushed") && comments[0].includes(named),
+      `the refusal did not name the finding: ${comments[0]}`,
+    );
+    assert.ok(!comments[0].includes("/auto-resolve-verdicts"), comments[0]);
+  });
+}
+
+// The PR comment reaches nobody watching the repository as a whole, so a caller that
+// names an issue gets one comment there per finding. The marker line is what it
+// aggregates on, and it names the PR head the refused resolution was built on.
 const issueComments = (ghCalls) =>
   ghCalls.filter((c) => c.startsWith("issue comment"));
 
 test("a post-merge finding is repeated on the named issue with a marker line", () => {
   const fx = originFixture();
-  const { bundleDir, mergeSha } = resolveAndBundle(fx, (dir) =>
+  const { bundleDir } = resolveAndBundle(fx, (dir) =>
     write(dir, { "a.md": "resolved: feature + main\n" }),
   );
   writeFileSync(join(bundleDir, "post-merge-check-failed"), POST_MERGE_FINDING);
+  const headSha = originTip(fx.origin);
   const { error, ghCalls } = runLand(fx.root, fx.origin, bundleDir, {
     AUTO_RESOLVE_POST_MERGE_ISSUE: "42",
     GITHUB_RUN_ID: "777",
   });
-  assert.equal(error, null);
+  assert.notEqual(error, null);
   const posted = issueComments(ghCalls);
   assert.equal(posted.length, 1, ghCalls.join(" | "));
   assert.ok(posted[0].startsWith("issue comment 42 "), posted[0]);
   const body = readFileSync(posted[0].split("--body-file ")[1].trim(), "utf8");
   assert.ok(
     body.startsWith(
-      `<!-- auto-resolve-post-merge-finding pr=1 head=${mergeSha} -->\n`,
+      `<!-- auto-resolve-post-merge-finding pr=1 head=${headSha} -->\n`,
     ),
     `the marker line is missing or names the wrong pr or head: ${body}`,
   );
@@ -1644,24 +1663,6 @@ test("a post-merge finding is repeated on the named issue with a marker line", (
   assert.ok(
     body.includes("still needs your attention") && body.includes("typecheck ."),
     `the finding text was not repeated: ${body}`,
-  );
-});
-
-test("a failed issue comment never reds an already-pushed resolution", () => {
-  const fx = originFixture();
-  const { bundleDir, mergeSha } = resolveAndBundle(fx, (dir) =>
-    write(dir, { "a.md": "resolved: feature + main\n" }),
-  );
-  writeFileSync(join(bundleDir, "post-merge-check-failed"), POST_MERGE_FINDING);
-  const { error, stdout } = runLand(fx.root, fx.origin, bundleDir, {
-    AUTO_RESOLVE_POST_MERGE_ISSUE: "42",
-    ISSUE_COMMENT_RC: "1",
-  });
-  assert.equal(error, null);
-  assert.equal(originTip(fx.origin), mergeSha);
-  assert.ok(
-    stdout.includes("::warning::could not repeat the post-merge"),
-    stdout,
   );
 });
 
@@ -1681,7 +1682,7 @@ for (const [name, finding, env] of [
       );
     }
     const { error, ghCalls } = runLand(fx.root, fx.origin, bundleDir, env);
-    assert.equal(error, null);
+    assert.equal(error === null, !finding);
     assert.deepEqual(issueComments(ghCalls), []);
   });
 }
@@ -1726,56 +1727,6 @@ test("an unreadable out-of-conflict record still holds the PR back", () => {
   assert.equal(error, null);
   assert.ok(
     comments[0].includes("Changed outside every conflict region") &&
-      !comments[0].includes("/auto-resolve-verdicts"),
-    `an unparsable record was skipped or quoted verbatim: ${comments[0]}`,
-  );
-  assert.ok(
-    ghCalls.some((c) => c.includes("--disable-auto")),
-    `auto-merge stayed armed over an unreadable record: ${ghCalls.join(" | ")}`,
-  );
-});
-
-// Inside a conflict region git merged the file, so the PR's own diff shows a
-// resolved region and says nothing about where the text came from. The resolve
-// job's comparison against the mechanical merge is the only thing that saw it,
-// and this note plus the disarm are all a reviewer gets.
-test("a landed neither-side line is named and held back from auto-merge", () => {
-  const fx = originFixture();
-  const { bundleDir, mergeSha } = resolveAndBundle(fx, (dir) =>
-    write(dir, { "a.md": "resolved: feature + main\n" }),
-  );
-  writeFileSync(join(bundleDir, "wrote-neither-side"), "a.md\t12-18\n");
-  const { error, ghCalls, comments } = runLand(fx.root, fx.origin, bundleDir);
-  assert.equal(error, null);
-  assert.equal(originTip(fx.origin), mergeSha);
-  assert.ok(
-    comments[0].includes("Written by neither side") &&
-      comments[0].includes("12-18"),
-    `the comment never named the lines no side wrote: ${comments[0]}`,
-  );
-  assert.ok(
-    ghCalls.some((c) => c.includes("--disable-auto")),
-    `auto-merge stayed armed over a line no side wrote: ${ghCalls.join(" | ")}`,
-  );
-});
-
-// The other sidecar land cannot re-derive, so a record it cannot read must still
-// hold the PR. A skip would leave auto-merge armed over lines nobody read, and a
-// verbatim quote would put the record's raw text in a privileged comment.
-// The final record carries no newline, which is also the truncation case.
-test("an unreadable neither-side record still holds the PR back", () => {
-  const fx = originFixture();
-  const { bundleDir } = resolveAndBundle(fx, (dir) =>
-    write(dir, { "a.md": "resolved: feature + main\n" }),
-  );
-  writeFileSync(
-    join(bundleDir, "wrote-neither-side"),
-    "a.md\t<!-- /auto-resolve-verdicts -->",
-  );
-  const { error, ghCalls, comments } = runLand(fx.root, fx.origin, bundleDir);
-  assert.equal(error, null);
-  assert.ok(
-    comments[0].includes("Written by neither side") &&
       !comments[0].includes("/auto-resolve-verdicts"),
     `an unparsable record was skipped or quoted verbatim: ${comments[0]}`,
   );
@@ -1915,26 +1866,6 @@ test("a declined path is named on the PR and holds back auto-merge", () => {
   assert.ok(
     ghCalls.some((c) => c.includes("--disable-auto")),
     `auto-merge was left armed over a dropped edit: ${ghCalls.join(" | ")}`,
-  );
-});
-
-test("a deleted path a clean caller still names is reported and holds auto-merge", () => {
-  const fx = fixtureBothSidesChangedASecondFile();
-  const { bundleDir } = resolveAndBundle(fx, (dir) => {
-    write(dir, { "a.md": "resolved: feature + main\n" });
-    git(dir, "checkout", "HEAD", "--", "b.md");
-  });
-  writeFileSync(join(bundleDir, "dangling"), "stream.sh\tservices.sh\n");
-  const { error, ghCalls, comments } = runLand(fx.root, fx.origin, bundleDir);
-  assert.equal(error, null);
-  assert.ok(
-    comments[0].includes("`services.sh` still names it") &&
-      comments[0].includes("`stream.sh`"),
-    `the caller left naming a deleted file was not reported: ${comments[0]}`,
-  );
-  assert.ok(
-    ghCalls.some((c) => c.includes("--disable-auto")),
-    `auto-merge was left armed over a dangling caller: ${ghCalls.join(" | ")}`,
   );
 });
 
