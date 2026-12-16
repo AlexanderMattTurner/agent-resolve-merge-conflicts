@@ -1579,12 +1579,10 @@ test("a resolution with no review record is held when the review is on", () => {
   );
 });
 
-// Each of these findings names a break this PR's own diff does not show: a deleted
-// path another file still names, a line neither parent wrote, and a merged tree the
-// caller's post-merge check failed or never finished reading. A push would put that
-// break on the branch, so `land` posts the finding and leaves the branch unchanged.
-// The unreadable record is the case that must not fail open into a push, and must
-// not quote its raw text into a privileged comment.
+// Each finding names a break this PR's own diff does not show: a deleted path another
+// file still names, a line neither parent wrote, or a failed or unfinished post-merge
+// check. `land` posts the finding and leaves the branch unchanged. An unreadable
+// record must not fail open into a push or put its raw text in a privileged comment.
 const POST_MERGE_FINDING =
   "⚠️ **Auto-resolve did not push this resolution, because something in " +
   "the merged tree still needs your attention** — the merged tree does not " +
