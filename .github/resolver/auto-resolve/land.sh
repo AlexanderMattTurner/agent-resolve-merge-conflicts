@@ -635,12 +635,20 @@ if [[ -f "${BUNDLE_DIR}/declined" ]]; then
 fi
 # A path a `delete` verdict removed while another file still names it. That caller
 # merged cleanly, so no shard moved it and the PR's diff shows nothing there. The
-# refusal before the push renders this note.
+# refusal before the push renders this note. Both fields are checked the way
+# `read_range_report` checks its own, since both are spliced into a privileged comment.
 dangling_note=""
 if [[ -f "${BUNDLE_DIR}/dangling" ]]; then
   dangling_note=$'\n\n**Deleted path(s) another file still names**:\n'
-  while IFS=$'\t' read -r f caller; do
-    [[ -n "$f" ]] || continue
+  while IFS= read -r record || [[ -n "$record" ]]; do
+    [[ -n "$record" ]] || continue
+    f="${record%%$'\t'*}"
+    caller="${record#*$'\t'}"
+    if [[ "$record" != *$'\t'* || -z "$caller" || "$record" == *'`'* ]]; then
+      echo "::warning::bundle reported a dangling caller this job cannot parse (${record@Q}); reporting it without naming the file."
+      dangling_note+="- one deleted path, which the resolve job did not name in a readable form — read the whole merge-resolution delta"$'\n'
+      continue
+    fi
     dangling_note+="- \`${f}\` — the resolver honoured its deletion, but \`${caller}\` still names it and merged cleanly, so nothing moved it; point that caller at whatever replaced \`${f}\`"$'\n'
   done <"${BUNDLE_DIR}/dangling"
 fi

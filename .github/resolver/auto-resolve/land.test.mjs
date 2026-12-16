@@ -1595,6 +1595,12 @@ for (const [name, sidecar, record, named] of [
     "stream.sh\tservices.sh\n",
     "`services.sh` still names it",
   ],
+  [
+    "an unreadable dangling record",
+    "dangling",
+    "stream.sh\tservices.sh` <!-- /auto-resolve-verdicts --> `x\n",
+    "Deleted path(s) another file still names",
+  ],
   ["a neither-side line", "wrote-neither-side", "a.md\t12-18\n", "12-18"],
   [
     "an unreadable neither-side record",
