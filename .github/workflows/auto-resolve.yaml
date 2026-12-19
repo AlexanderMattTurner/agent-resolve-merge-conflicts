@@ -794,6 +794,29 @@ jobs:
           RESOLVER_DIR: ${{ steps.resolver.outputs.dir }}
         run: bash "${RESOLVER_DIR}/auto-resolve/status-comment.sh"
 
+      # Keyed on the resolver tree's own pins, so a digest bump moves the key.
+      # install-mergiraf.sh re-verifies whatever the restore produced, so a
+      # poisoned entry is refused; the cache only spares codeberg, whose 429s to
+      # bursts of uncached runs otherwise fail the resolve.
+      - name: Resolve the pinned mergiraf tarball's cache key
+        id: mergiraf-pin
+        if: steps.mark.outcome == 'success' && steps.mark.outputs.already_claimed != 'true'
+        env:
+          RESOLVER_SCRIPTS: ${{ steps.resolver.outputs.scripts }}
+        run: |
+          source "${RESOLVER_SCRIPTS}/../tool-versions.sh"
+          {
+            echo "key=mergiraf-${RUNNER_OS}-${MERGIRAF_VERSION}-${MERGIRAF_SHA256_linux_amd64}"
+            echo "dir=${XDG_CACHE_HOME:-${HOME}/.cache}/resolver-mergiraf"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Cache the pinned mergiraf tarball
+        if: steps.mergiraf-pin.outcome == 'success'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.mergiraf-pin.outputs.dir }}
+          key: ${{ steps.mergiraf-pin.outputs.key }}
+
       - name: Install mergiraf (pinned)
         if: steps.mark.outcome == 'success' && steps.mark.outputs.already_claimed != 'true'
         # Prepare's structural pre-pass needs the binary and dies loud without
