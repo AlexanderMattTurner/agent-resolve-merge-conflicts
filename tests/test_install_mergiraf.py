@@ -87,7 +87,7 @@ def git_env(sandbox: Path, path_prefix: Path | None = None) -> dict[str, str]:
         "GIT_CONFIG_GLOBAL": str(sandbox / "gitconfig-global"),
         "GIT_CONFIG_SYSTEM": os.devnull,
         # The installer caches the verified tarball; keep it out of the real home.
-        "XDG_CACHE_HOME": str(sandbox / "cache"),
+        "MERGIRAF_CACHE_DIR": str(sandbox / "cache"),
     }
 
 

@@ -61,7 +61,12 @@ function runInstaller(root, script, stubs, args = []) {
   const dir = stubDir(root, stubs);
   return spawnSync("bash", [join(root, ".github", script), ...args], {
     encoding: "utf8",
-    env: { ...process.env, PATH: `${dir}:${process.env.PATH}` },
+    // A tarball the host's own install cached would answer before the stub.
+    env: {
+      ...process.env,
+      PATH: `${dir}:${process.env.PATH}`,
+      MERGIRAF_CACHE_DIR: join(root, "cache"),
+    },
   });
 }
 
