@@ -15,6 +15,12 @@ tag (`v1`) to the same commit, and folds the pending fragments into a new dated
 
 ## Unreleased
 
+## [1.48.10] - 2026-12-19
+
+- test(install-mergiraf): isolate installer tests from the host's tarball cache
+- fix(auto-resolve): cache the mergiraf tarball so a codeberg 429 cannot fail the resolve
+- chore(release): pin the caller and README at v1.48.9 [skip ci]
+
 ## [1.48.9] - 2026-12-15
 
 ### Fixed
