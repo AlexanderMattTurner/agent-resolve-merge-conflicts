@@ -258,7 +258,7 @@ jobs:
         id: review
         if: steps.prepare.outputs.has_deltas == 'true'
         # Pinned to this repository by SHA rather than `./`: see the clone step.
-        uses: AlexanderMattTurner/agent-resolve-merge-conflicts/.github/actions/claude-run@55856f7c91f4152cb870f8f099f577b0b73bc99a # v1.48.9
+        uses: AlexanderMattTurner/agent-resolve-merge-conflicts/.github/actions/claude-run@2e09a21b7ba758a5d783bdd4259318aae196d1c9 # v1.48.10
         env:
           REQUIRE_REVIEW: "true"
           REVIEW_TRACE: ${{ runner.temp }}/merge-review-attempts.jsonl
