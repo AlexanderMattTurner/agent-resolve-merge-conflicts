@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 # Install the pinned mergiraf binary onto PATH. Args: [dest-dir] (default
-# /usr/local/bin, which is on PATH on every hosted runner).
+# /usr/local/bin, which is on PATH on every hosted runner). A verified tarball is
+# kept in $MERGIRAF_CACHE_DIR (default $XDG_CACHE_HOME/resolver-mergiraf, else
+# ~/.cache/resolver-mergiraf) and reused while its digest matches the pin.
+#
+# PROBLEM CLASS — a release-host rate limit (codeberg answers 429 to bursts of
+# runner downloads) fails the whole resolve when every run fetches the tarball.
+# The workflow restores the cache directory keyed on the pin, so the host is
+# contacted once per version rather than once per run.
 #
 # mergiraf backs auto-resolve/prepare.sh's structural pre-pass: the syntax-aware
 # merge that resolves the structural subset of a PR's conflicts so only genuinely
@@ -66,18 +73,30 @@ tarball="mergiraf_x86_64-unknown-linux-gnu.tar.gz"
 workdir="$(mktemp -d)"
 trap 'rm -rf "$workdir"' EXIT
 
-# --retry/--retry-all-errors so a transient release-CDN 5xx is retried, and
-# --fail so a 5xx is an error rather than an error page saved as the tarball,
-# which then fails `tar` with a misleading "not recoverable". Downloaded into a
-# private directory, so nothing else can write the bytes between here and `tar`.
-curl -fsSL --retry 6 --retry-all-errors --retry-delay 15 --connect-timeout 30 \
-  -o "${workdir}/${tarball}" \
-  "https://codeberg.org/mergiraf/mergiraf/releases/download/${MERGIRAF_VERSION}/${tarball}"
+cache_dir="${MERGIRAF_CACHE_DIR:-${XDG_CACHE_HOME:-${HOME}/.cache}/resolver-mergiraf}"
+cached="${cache_dir}/${MERGIRAF_VERSION}-${tarball}"
+
+# A cache hit is copied into the private directory and re-verified below by the
+# same refusal a download gets, so a poisoned or truncated entry never installs.
+if sha256sum --check --status <<<"${MERGIRAF_SHA256_linux_amd64}  ${cached}" 2>/dev/null; then
+  cp "$cached" "${workdir}/${tarball}"
+else
+  # --retry/--retry-all-errors so a transient release-CDN 5xx is retried, and
+  # --fail so a 5xx is an error rather than an error page saved as the tarball,
+  # which then fails `tar` with a misleading "not recoverable". Downloaded into a
+  # private directory, so nothing else can write the bytes between here and `tar`.
+  curl -fsSL --retry 6 --retry-all-errors --retry-delay 15 --connect-timeout 30 \
+    -o "${workdir}/${tarball}" \
+    "https://codeberg.org/mergiraf/mergiraf/releases/download/${MERGIRAF_VERSION}/${tarball}"
+fi
 
 # This refusal is what blocks a swapped, re-tagged, or corrupted release asset
 # from reaching PATH: the digest is the reviewed one from tool-versions.sh, so a
 # mismatch aborts the install rather than certifying a binary nobody vetted.
 sha256sum --check <<<"${MERGIRAF_SHA256_linux_amd64}  ${workdir}/${tarball}"
+# Only bytes that just passed the refusal above reach the cache.
+mkdir -p "$cache_dir" # bare-mkdir-ok: `cp` below is the post-condition and fails loudly
+cp "${workdir}/${tarball}" "$cached"
 tar xzf "${workdir}/${tarball}" -C "$workdir" mergiraf
 
 # The two pins must describe the same release. A tarball digest bumped without

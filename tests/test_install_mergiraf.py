@@ -86,6 +86,8 @@ def git_env(sandbox: Path, path_prefix: Path | None = None) -> dict[str, str]:
         # register one — would answer for this sandbox otherwise.
         "GIT_CONFIG_GLOBAL": str(sandbox / "gitconfig-global"),
         "GIT_CONFIG_SYSTEM": os.devnull,
+        # The installer caches the verified tarball; keep it out of the real home.
+        "MERGIRAF_CACHE_DIR": str(sandbox / "cache"),
     }
 
 
@@ -355,3 +357,38 @@ def test_a_digest_mismatch_refuses_before_installing(
     assert f"{refused_file}: FAILED" in result.stdout
     assert not (dest / "mergiraf").exists()
     assert local_driver(sandbox) == ""
+
+
+def test_a_cached_tarball_installs_without_the_network(sandbox: Path) -> None:
+    """A release-host 429 must not fail a run once one run has fetched the pinned
+    tarball: the second install reads the cache and never calls `curl`."""
+    served = sandbox / "served.tar.gz"
+    payload = sandbox / "mergiraf"
+    payload.write_text(f"#!/usr/bin/env bash\n{ACCEPTED_BINARY}", encoding="utf-8")
+    payload.chmod(0o755)
+    with tarfile.open(served, "w:gz") as archive:
+        archive.add(payload, arcname="mergiraf")
+    (sandbox / ".github" / "tool-versions.sh").write_text(
+        f"MERGIRAF_VERSION=v{PINNED_VERSION}\n"
+        f"MERGIRAF_SHA256_linux_amd64={hashlib.sha256(served.read_bytes()).hexdigest()}\n"
+        f"MERGIRAF_SHA256_bin_linux_amd64={hashlib.sha256(payload.read_bytes()).hexdigest()}\n",
+        encoding="utf-8",
+    )
+    curl = sandbox / "bin" / "curl"
+    curl.write_text(
+        "#!/usr/bin/env bash\n"
+        'while [[ $# -gt 1 ]]; do [[ "$1" = "-o" ]] && out="$2"; shift; done\n'
+        f'cp "{served}" "$out"\n',
+        encoding="utf-8",
+    )
+    first, second = sandbox / "first", sandbox / "second"
+
+    assert run_installer(sandbox, first, path_prefix=first).returncode == 0
+    curl.write_text(
+        '#!/usr/bin/env bash\necho "curl: (22) The requested URL returned error: 429" >&2\nexit 22\n',
+        encoding="utf-8",
+    )
+    result = run_installer(sandbox, second, path_prefix=second)
+
+    assert result.returncode == 0, result.stderr
+    assert (second / "mergiraf").read_bytes() == payload.read_bytes()
