@@ -15,6 +15,12 @@ tag (`v1`) to the same commit, and folds the pending fragments into a new dated
 
 ## Unreleased
 
+## [1.48.11] - 2026-12-20
+
+### Fixed
+
+- When one side of a pull request moves a section of a file into a new, differently named file while the other side edits that section, the resolver now names the new file and hands the shard the edits to port, instead of giving up.
+
 ## [1.48.10] - 2026-12-19
 
 - test(install-mergiraf): isolate installer tests from the host's tarball cache
