@@ -185,7 +185,7 @@ def record_dangling_callers(decisions: dict[str, str], bundle_dir: Path) -> None
 
     INVARIANT — this is what keeps a `delete` from auto-merging over a caller that merged
     cleanly. No shard owned that caller, so nothing moved it, and the PR's own diff shows
-    nothing there. `land.sh` reports each line and holds auto-merge.
+    nothing there. `land.sh` reports each line and refuses to push the merge.
     """
     deleted = frozenset(
         name for name, verdict in decisions.items() if verdict == "delete"

@@ -13,10 +13,9 @@ The committed text was a fourth form that recomputed a value the object already
 carried, and a human reading the merge delta was the only thing that caught it.
 
 A line this names is not always wrong: porting one side's rename into the other
-side's call legitimately writes a line no side holds. So this REPORTS and never
-refuses — `land` names the lines and turns auto-merge off, exactly as an
-ambiguous out-of-conflict revert already does — and a resolution whose hunks are
-sound still lands.
+side's call legitimately writes a line no side holds. Only a person can tell the
+two apart, so this records the lines and `land` refuses to push the merge. It
+posts the lines for that person instead.
 """
 
 import difflib

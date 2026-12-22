@@ -3405,7 +3405,7 @@ def test_a_RE_RUN_that_reached_no_verdict_keeps_the_first_attempts_finding(
     step, tmp_path, monkeypatch, capsys
 ):
     """127 on the second attempt says nothing about the repair pass's rewrite, so
-    the first attempt's verdict is the only account of this merge, and it ships."""
+    the first attempt's verdict is the only account of this merge, and it is bundled."""
     _stub_typecheck(
         tmp_path,
         monkeypatch,
@@ -3445,7 +3445,7 @@ def test_a_passing_post_merge_check_lets_the_resolution_through(
 
 
 @pytest.mark.parametrize("status", [126, 127, 137])
-def test_a_check_that_reached_no_verdict_ships_the_resolution_with_a_finding(
+def test_a_check_that_reached_no_verdict_bundles_the_resolution_with_a_finding(
     step, tmp_path, monkeypatch, capsys, status
 ):
     """126, 127 and 128+signal all mean the command never reported, so the merge is

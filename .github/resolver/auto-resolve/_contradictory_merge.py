@@ -45,10 +45,9 @@ parser reads.
 Every check compares the merge with both parents, so a finding names a line the
 MERGE produced rather than one a branch carried.
 
-Reported, never refused, for the reason `_neither_side` reports. Each check
-below is a heuristic with tuned precision filters, so a refusal on a false
-positive throws away a resolution the model was already billed for and hands a
-human the raw conflict as well. `land` names the findings and turns auto-merge
+Reported, never refused. Each check below is a heuristic with tuned precision
+filters, so a refusal on a false positive throws away a resolution the model was
+already billed for and hands a human the raw conflict as well. `land` names the findings and turns auto-merge
 off, and the pull request's own checks read exactly this tree.
 """
 
