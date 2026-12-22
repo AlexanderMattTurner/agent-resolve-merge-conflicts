@@ -107,6 +107,7 @@ def read_driver(sandbox: Path, scope: str) -> str:
         capture_output=True,
         text=True,
         env=git_env(sandbox),
+        check=False,
     )
     return result.stdout.strip()
 
@@ -128,6 +129,7 @@ def run_installer(
         capture_output=True,
         text=True,
         env=git_env(sandbox, path_prefix),
+        check=False,
     )
 
 
@@ -392,3 +394,36 @@ def test_a_cached_tarball_installs_without_the_network(sandbox: Path) -> None:
 
     assert result.returncode == 0, result.stderr
     assert (second / "mergiraf").read_bytes() == payload.read_bytes()
+
+
+@pytest.mark.parametrize("mirror_serves", [True, False], ids=["mirror", "codeberg"])
+def test_the_download_tries_our_mirror_before_codeberg(
+    sandbox: Path, mirror_serves: bool
+) -> None:
+    """Codeberg answers 429 while its rate limit holds, so an empty cache must fill
+    from the GHCR copy. A pin GHCR does not hold still installs from codeberg."""
+    dest = sandbox / "dest"
+    stub_the_download(sandbox, ACCEPTED_BINARY)
+    asked = sandbox / "asked"
+    serve, refuse = ': >"$out"', "exit 22"
+    mirror, codeberg = (serve, refuse) if mirror_serves else (refuse, serve)
+    (sandbox / "bin" / "curl").write_text(
+        "#!/usr/bin/env bash\n"
+        'url="${!#}"\n'
+        'while [[ $# -gt 1 ]]; do [[ "$1" = "-o" ]] && out="$2"; shift; done\n'
+        f'echo "$url" >>"{asked}"\n'
+        'case "$url" in\n'
+        '  https://ghcr.io/token*) echo \'{"token":"anonymous"}\' ;;\n'
+        f"  https://ghcr.io/v2/*) {mirror} ;;\n"
+        f"  https://codeberg.org/*) {codeberg} ;;\n"
+        "esac\n",
+        encoding="utf-8",
+    )
+
+    result = run_installer(sandbox, dest, path_prefix=dest)
+
+    assert result.returncode == 0, result.stderr
+    blob = f"mergiraf/blobs/sha256:{'f' * 64}"
+    urls = asked.read_text(encoding="utf-8").splitlines()
+    assert urls[1].endswith(blob)
+    assert len(urls) == (2 if mirror_serves else 3)
