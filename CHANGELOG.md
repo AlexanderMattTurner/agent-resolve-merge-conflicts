@@ -15,6 +15,12 @@ tag (`v1`) to the same commit, and folds the pending fragments into a new dated
 
 ## Unreleased
 
+## [1.48.12] - 2026-12-22
+
+### Fixed
+
+- The resolver now installs mergiraf 0.20.0 from a mirrored copy on GHCR, and falls back to Codeberg. Codeberg answered HTTP 429, so every resolve with an empty cache failed.
+
 ## [1.48.11] - 2026-12-20
 
 ### Fixed
