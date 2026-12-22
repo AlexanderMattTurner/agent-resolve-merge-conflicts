@@ -6,8 +6,9 @@
 #
 # PROBLEM CLASS — a release-host rate limit (codeberg answers 429 to bursts of
 # runner downloads) fails the whole resolve when every run fetches the tarball.
-# The workflow restores the cache directory keyed on the pin, so the host is
-# contacted once per version rather than once per run.
+# The cache alone cannot help: it fills only after a download succeeds. So the
+# download tries our GHCR copy first and codeberg second, and the workflow
+# restores the cache directory keyed on the pin.
 #
 # mergiraf backs auto-resolve/prepare.sh's structural pre-pass: the syntax-aware
 # merge that resolves the structural subset of a PR's conflicts so only genuinely
@@ -76,11 +77,24 @@ trap 'rm -rf "$workdir"' EXIT
 cache_dir="${MERGIRAF_CACHE_DIR:-${XDG_CACHE_HOME:-${HOME}/.cache}/resolver-mergiraf}"
 cached="${cache_dir}/${MERGIRAF_VERSION}-${tarball}"
 
+# agent-glovebox copies the release it pins to GHCR, where a blob's name is its
+# sha256. So this finds a copy only while both repositories pin the same release.
+# Reading a public package still needs a token, which GHCR grants to anyone.
+fetch_from_mirror() {
+  local package="alexandermattturner/agent-glovebox/mergiraf" granted token
+  granted="$(curl -fsSL --retry 3 --connect-timeout 10 --max-time 30 \
+    "https://ghcr.io/token?service=ghcr.io&scope=repository:${package}:pull")" || return 1
+  token="$(jq -er .token <<<"$granted")" || return 1
+  curl -fsSL --retry 3 --connect-timeout 10 --max-time 120 -H "Authorization: Bearer ${token}" \
+    -o "$1" "https://ghcr.io/v2/${package}/blobs/sha256:${MERGIRAF_SHA256_linux_amd64}"
+}
+
 # A cache hit is copied into the private directory and re-verified below by the
 # same refusal a download gets, so a poisoned or truncated entry never installs.
 if sha256sum --check --status <<<"${MERGIRAF_SHA256_linux_amd64}  ${cached}" 2>/dev/null; then
   cp "$cached" "${workdir}/${tarball}"
-else
+elif ! fetch_from_mirror "${workdir}/${tarball}"; then
+  echo "install-mergiraf: ghcr.io did not serve our copy of the pinned tarball; trying codeberg" >&2
   # --retry/--retry-all-errors so a transient release-CDN 5xx is retried, and
   # --fail so a 5xx is an error rather than an error page saved as the tarball,
   # which then fails `tar` with a misleading "not recoverable". Downloaded into a

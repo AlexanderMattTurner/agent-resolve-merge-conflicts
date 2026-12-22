@@ -21,7 +21,7 @@ PRE_COMMIT_VERSION=4.6.1
 # a syntax-aware merge that resolves the structural subset of a PR's conflicts so
 # only genuinely semantic conflicts reach the paid LLM pass.
 #
-# install-mergiraf.sh downloads the pinned release tarball from Codeberg and
+# install-mergiraf.sh downloads the pinned release tarball, from GHCR or Codeberg, and
 # sha256-verifies it before extracting. The digest HERE is the anchor, not the
 # checksum manifest published alongside the release: a manifest fetched from the
 # same tag as the artifact is re-published by anyone who can re-tag that release,
@@ -31,9 +31,9 @@ PRE_COMMIT_VERSION=4.6.1
 # checks. Without it the skip would certify the destination on the binary's own
 # `--version` output, so a swapped file that prints the right string would be
 # skipped past forever — on exactly the persistent hosts setup.sh reaches.
-MERGIRAF_VERSION=v0.18.0
-MERGIRAF_SHA256_linux_amd64=4de0986ff9155411dd105958b94362056d0055025db75369eddd3ecd25334cd2
-MERGIRAF_SHA256_bin_linux_amd64=2bd569954287e6a905ba570d867ecd4aff94e9a96a702dcfa26cdcdaeb40289e
+MERGIRAF_VERSION=v0.20.0
+MERGIRAF_SHA256_linux_amd64=4341127da8d1da29eced669fbacc1e5d6e530115098de0b82cc9dc551a1acf37
+MERGIRAF_SHA256_bin_linux_amd64=2312337d88d152900832e325a3662cfadde5ae310c6fb2d0e2ca2892727bed46
 
 # tla2tools carries TLC, the model checker that runs docs/tla/*.cfg in CI.
 # install-tla2tools.sh downloads the pinned release jar and sha256-verifies it
