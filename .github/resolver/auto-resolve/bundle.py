@@ -258,7 +258,8 @@ class Bundle(
         # `report_a_contradictory_merge` excludes them for the reason it excludes
         # `deferred`: the resolution did not author their content.
         self.rederived_regions: list[str] = []
-        self.post_merge_finding = ""
+        # None until the check has run; "" once it has passed.
+        self.post_merge_finding: str | None = None
         # ONE bounded model pass per RUN, not per call site. The post-merge check
         # runs a second time when the self-review fixer amends HEAD, and each pass
         # costs a full repair ladder plus two more check invocations — on exactly
@@ -837,10 +838,14 @@ class Bundle(
 
     def merge_carried_paths(self) -> list[str]:
         """The paths BOTH sides changed and nobody resolved: git text-merged them, so
-        the bytes in the index sit in neither parent and no CI has judged them."""
+        the bytes in the index sit in neither parent and no CI has judged them.
+
+        `u` drops the unmerged paths, because git merged none of them. A repair
+        stages what this names, so naming a deferred lockfile would settle its
+        conflict at one parent's stale bytes before its generator re-derives it."""
         staged = set(self.staged)
         sides = [
-            set(git_lines("diff", "--cached", "--name-only", "--diff-filter=d", side))
+            set(git_lines("diff", "--cached", "--name-only", "--diff-filter=du", side))
             for side in (self.checked_out_head, self.merge_base_side)
         ]
         return sorted((sides[0] & sides[1]) - staged)

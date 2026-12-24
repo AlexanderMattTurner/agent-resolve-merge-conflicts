@@ -2979,6 +2979,40 @@ def test_a_crashing_generator_gets_one_repair_pass_before_the_handoff(
     assert "NameError: _in" in reports[0]
 
 
+@pytest.mark.parametrize("relocks", [True, False], ids=["relocked", "left_stale"])
+def test_a_repair_pass_never_settles_a_deferred_path_its_generator_did_not_write(
+    tmp_path, monkeypatch, relocks
+):
+    """A deferred path is still unmerged when the repair pass runs. A pass that
+    stages it settles the conflict at this branch's stale bytes, and the next
+    generator run then finds no conflict left to refuse. Only the generator may
+    settle the path."""
+    step = _a_generator_failing_on_b(tmp_path, monkeypatch, rederived=None)
+    step.staged = [CONFLICTED]
+    Path("b.md").write_text("head b\n", encoding="utf-8")
+    _leave_unmerged("b.md", sides=("base b\n", "head b\n", "main b\n"))
+    _claude_on_path(tmp_path, monkeypatch)
+    monkeypatch.setenv(_LADDER_VARS[0], "tok-primary")
+    repaired = tmp_path / "repaired"
+    _stub_repair(tmp_path, monkeypatch, f"open({str(repaired)!r}, 'w').close()")
+    relock = "echo relocked >b.md; git add -- b.md" if relocks else ":"
+    _stub_pnpm(
+        tmp_path,
+        monkeypatch,
+        f'[[ -e "{repaired}" ]] || {{ echo "NameError: _in"; exit 3; }}\n{relock}',
+    )
+
+    if relocks:
+        step.run_deferred_regeneration()
+        assert git_io.git("show", ":b.md") == "relocked\n"
+        return
+    with pytest.raises(SystemExit):
+        step.run_deferred_regeneration()
+    assert repaired.exists()
+    [body] = status_comments((tmp_path / "gh.log").read_text(encoding="utf-8"))
+    assert "Left for a human to regenerate: `b.md`." in body
+
+
 def test_a_clean_pre_pass_passes(tmp_path, monkeypatch):
     step = _with_second_path(tmp_path, monkeypatch, DEFERRED_REGEN="b.md")
     _stub_pnpm(tmp_path, monkeypatch, "git add -- b.md\nexit 0")
@@ -3339,6 +3373,78 @@ def test_a_RE_CHECK_with_no_budget_left_keeps_the_verdict_it_was_given(
 
     assert kept == earlier
     assert "reached no verdict over the repaired tree" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("budget", "body", "why"),
+    [
+        (-1.0, "exit 1", "ran out of time"),
+        (0.5, "sleep 30", "ran out of time"),
+        (60.0, "echo 'no such tool'\nexit 127", "exited 127 without a verdict"),
+    ],
+    ids=["no_budget_left", "killed", "died"],
+)
+def test_an_unfinished_RE_CHECK_says_that_an_earlier_version_passed(
+    step, tmp_path, monkeypatch, budget, body, why
+):
+    """The first run passes, a later pass rewrites the merge, and the second run
+    does not finish. The check did read an earlier version of this merge, so a
+    comment that says nothing read it sends the author to look for no reason."""
+    _stub_typecheck(tmp_path, monkeypatch, "exit 0")
+    passed = post_merge_check.run(commit=_no_commit, untrusted_head=False)
+    _stub_typecheck(tmp_path, monkeypatch, body)
+
+    finding = post_merge_check.run(
+        commit=_no_commit,
+        untrusted_head=False,
+        deadline=time.monotonic() + budget,
+        prior=passed,
+    )
+
+    assert "an earlier version of this merge passed `typecheck" in finding
+    assert "did not read the final version to the end" in finding
+    assert why in finding
+    assert "nothing read this merge as a program" not in finding
+    assert "went unchecked" not in finding
+    assert ("no such tool" in finding) is (budget == 60.0)
+
+
+def test_a_check_that_never_ran_is_not_reported_as_an_earlier_pass(
+    step, tmp_path, monkeypatch
+):
+    """The first run finds no check script, so it read nothing, and the second run
+    must not claim that an earlier version passed."""
+    monkeypatch.setenv("AUTO_RESOLVE_POST_MERGE_CHECK", "bash not-here.sh")
+    skipped = post_merge_check.run(commit=_no_commit, untrusted_head=False)
+    finding = post_merge_check.run(
+        commit=_no_commit,
+        untrusted_head=False,
+        deadline=time.monotonic() - 1,
+        prior=skipped,
+    )
+    assert "nothing read this merge as a program" in finding
+
+
+def test_each_run_of_the_check_is_told_the_seconds_IT_has(step, tmp_path, monkeypatch):
+    """The configured 600 seconds cover every run in one resolve. A run that starts
+    with 100 left and reads 600 plans for time it does not have, so it is killed
+    before it reports. The merged tree and a parent each run the check."""
+    monkeypatch.setenv("POST_MERGE_CHECK_BUDGET_SECONDS", "600")
+    seen = tmp_path / "told"
+    _stub_typecheck(
+        tmp_path,
+        monkeypatch,
+        f'echo "$POST_MERGE_CHECK_BUDGET_SECONDS" >>"{seen}"\necho broken\nexit 3',
+    )
+    post_merge_check.run(
+        commit=_no_commit,
+        untrusted_head=False,
+        head_sha=git_io.git("rev-parse", "HEAD").strip(),
+        deadline=time.monotonic() + 100,
+    )
+    merged, parent = map(int, seen.read_text(encoding="utf-8").split())
+    # allow-wall-clock: the value under test IS the clock's remainder.
+    assert 60 <= parent <= merged < 100
 
 
 def test_a_post_merge_repair_goes_back_through_the_content_gates(
