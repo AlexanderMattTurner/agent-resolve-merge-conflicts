@@ -150,6 +150,15 @@ def _tree_state() -> TreeState:
     )
 
 
+def _check_env(timeout: float) -> dict[str, str]:
+    """This process's environment, naming the seconds THIS run of the check has.
+
+    The configured budget covers every run in one resolve, so a later run gets
+    less of it. A command told the whole budget plans for time it does not have,
+    and is killed before it reports."""
+    return {**os.environ, _BUDGET_ENV: str(int(timeout))}
+
+
 def _read_the_tree(argv: list[str], timeout: float) -> subprocess.CompletedProcess:
     """Run the caller's check, echoing its report as it lands in the job log.
 
@@ -163,7 +172,7 @@ def _read_the_tree(argv: list[str], timeout: float) -> subprocess.CompletedProce
     finding.
     """
     try:
-        done = run_bounded(argv, timeout)
+        done = run_bounded(argv, timeout, env=_check_env(timeout))
     except OSError as exc:
         status = _NOT_FOUND if isinstance(exc, FileNotFoundError) else 126
         done = subprocess.CompletedProcess(argv, status, "", f"{argv[0]}: {exc}\n")
@@ -286,7 +295,7 @@ def _fails_on_its_own(argv: list[str], sha: str, timeout: float) -> ParentRun:
     # `UV_NO_SYNC` rides with the reuse. Without it the parent's `uv run` syncs
     # the shared environment against the scratch worktree and re-points the
     # editable install at a directory this function then deletes.
-    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+    env = {**_check_env(timeout), "PYTHONDONTWRITEBYTECODE": "1"}
     if shared is not None:
         env.update(UV_PROJECT_ENVIRONMENT=shared, UV_NO_SYNC="1")
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as scratch:
@@ -446,14 +455,14 @@ def run(
     head_sha: str = "",
     base_sha: str = "",
     deadline: float | None = None,
-    prior: str = "",
+    prior: str | None = None,
     commit: Callable[[], None],
-) -> str:
+) -> str | None:
     """Run the caller's check over the merged tree, and RETURN what it finds.
 
-    Empty when the check passed or ran nowhere. Nothing it reports refuses: a
-    check that wrote has its write reverted, and one that reached no verdict is a
-    finding that says so. A FORK head runs none: the command is a script that
+    Empty when the check passed, None when it ran nowhere. Nothing it reports
+    refuses: a check that wrote has its write reverted, and one that reached no
+    verdict is a finding that says so. A FORK head runs none: the command is a script that
     head's manifest defines, and the resolve job holds every model credential.
     An unset command runs `_DEFAULT_CHECK`, which only parses the merged files.
     ``repair`` is one bounded model pass over the merged tree: given the check's
@@ -467,10 +476,10 @@ def run(
     hands the second one the whole budget again, and the pair can spend twice what
     `auto-resolve.yaml` charges. Omitting it starts a fresh budget, which is right
     only for a lone call. ``prior`` is what that earlier invocation found over the
-    tree the fixer has since rewritten: a run that cannot read the rewrite hands it
-    back, because `_overran` would say nothing read this merge, and something did."""
+    tree the fixer has since rewritten, as this function returned it: a run that
+    cannot read the rewrite reports it through `_unread`."""
     if untrusted_head:
-        return ""
+        return None
     # `configured_argv`, the one answer to "how does a caller's command split":
     # a bare `shlex.split` raises on an input whose quoting does not close, and
     # this line runs after the model has resolved every shard, so the raise ends
@@ -484,7 +493,7 @@ def run(
     # kill, over a check that said nothing about the merge. `_left` floors at
     # 0.001s, never at zero.
     if deadline <= time.monotonic():
-        return _prior_stands(named, prior) if prior else _overran(named)
+        return _unread(named, prior)
     # Twice at most: the check, then the check again over what one repair pass
     # wrote. A LOOP rather than a second call site, so both attempts meet the same
     # three verdict gates below — a re-run reached past them is a check whose
@@ -515,12 +524,12 @@ def run(
             # verdict already, and `_overran` would throw that verdict away.
             if checked is not None:
                 return _unverified_repair(named, checked)
-            return _prior_stands(named, prior) if prior else _overran(named)
+            return _unread(named, prior)
         _revert_a_write(named, snapshot, before, done)
         # ASKED ONLY once the command has already failed to find something, so the
         # guard can never pre-empt a check that would have run — and only on a read
         # with no verdict yet: a rewrite that deleted the script must not erase one.
-        first_read = checked is None and not prior
+        first_read = checked is None and prior is None
         if (
             first_read
             and done.returncode == _NOT_FOUND
@@ -531,11 +540,11 @@ def run(
                 "the merged tree does not contain — both parents fork from before "
                 "that script landed, so this branch has no check configured."
             )
-            return ""
+            return None
         if never_produced_a_verdict(done):
             if checked is not None:
                 return _unverified_repair(named, checked, rerun=done)
-            return _prior_stands(named, prior) if prior else _no_verdict(named, done)
+            return _unread(named, prior, done)
         if done.returncode == 0:
             return ""
         # This check is the one reader that sees the merge as a PROGRAM, so its red
@@ -645,6 +654,46 @@ def _unverified_repair(
         "judges the tree as it stood BEFORE the rewrite, and nothing judged the "
         f"rewrite itself.{remedy}",
         done,
+    )
+
+
+def _unread(
+    named: str, prior: str | None, died: subprocess.CompletedProcess | None = None
+) -> str:
+    """What to publish when this invocation did not read the merged tree to the end:
+    it ran out of time, or DIED without a verdict. PRIOR is what an earlier
+    invocation returned, so it decides which statement is true."""
+    if prior:
+        return _prior_stands(named, prior)
+    if prior is not None:
+        return _passed_before(named, died)
+    return _overran(named) if died is None else _no_verdict(named, died)
+
+
+def _passed_before(named: str, died: subprocess.CompletedProcess | None) -> str:
+    """An earlier version of the merge passed the check, and a later pass rewrote
+    the tree. `_overran` would say nothing read this merge, which is false."""
+    print(
+        f"::warning::the caller's post-merge check (`{named}`) passed an earlier "
+        "version of this merge and did not finish over the final version"
+    )
+    sys.stdout.flush()
+    if died is None:
+        why = "ran out of time"
+        remedy = f" Raise `{_BUDGET_ENV}` if this command needs longer."
+        report = ""
+    else:
+        why = f"exited {died.returncode} without a verdict"
+        remedy = ""
+        report = report_block(died.stdout + died.stderr)
+    return (
+        "⚠️ **Auto-resolve pushed this resolution, and its post-merge check did not "
+        f"read the final version to the end** — an earlier version of this merge "
+        f"passed `{named}`. A later pass then rewrote the merged tree, and the check "
+        f"{why} on the rewrite. The conflict is resolved, and this pull request's own "
+        f"checks report what the check would have found.{remedy}"
+        + (f"\n\n{report}" if report else "")
+        + "\n"
     )
 
 
