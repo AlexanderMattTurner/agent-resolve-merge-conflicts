@@ -951,7 +951,7 @@ def test_an_octopus_hand_edit_is_reported(repo: Path):
     assert "+INVENTED" in out
     # Each parent's own edit is mechanical, so none reads as hand-authored.
     for _index, text in _THREE_SIDES.values():
-        assert f"+{text}\n" not in out
+        assert f"\n+{text}\n" not in out
     for parent in ("parent 1:", "parent 4:"):
         assert parent in out
 
@@ -2291,6 +2291,77 @@ def test_a_whole_file_take_the_head_left_alone_gains_no_counts(repo: Path):
         ln for ln in out.split("\n") if ln.startswith("**One side taken whole:**")
     )
     assert "block(s)" not in line, line
+
+
+def _taken_whole_from_main(repo: Path, side_texts: list[str], main_text: str) -> str:
+    """The report of a merge that takes main's whole `f.txt`, after side made
+    one commit per entry of SIDE_TEXTS."""
+    base = commit(repo, "f.txt", "dep = a\nbody\n", "base")
+    git(repo, "checkout", "-q", "-b", "side")
+    for number, text in enumerate(side_texts, 1):
+        commit(repo, "f.txt", text, f"side commit {number}")
+    git(repo, "checkout", "-q", "main")
+    commit(repo, "f.txt", main_text, "main change")
+    git(repo, "merge", "-q", "--no-commit", "--no-ff", "-s", "ours", "side")
+    git(repo, "commit", "-q", "-m", "merge side")
+    return report(repo, base, git(repo, "rev-parse", "HEAD").strip())
+
+
+def _side_block(out: str, number: int) -> str:
+    """What the last provenance block says about one parent."""
+    return out.rpartition(f"  parent {number}: ")[2].partition("  parent ")[0]
+
+
+def test_a_dropped_side_is_shown_by_its_net_change_not_its_commits(repo: Path):
+    """agent-glovebox#19167: two commits cancelled out, and the reviewer read
+    their subjects as work the merge lost. The net change was one header line."""
+    out = _taken_whole_from_main(
+        repo,
+        [
+            "dep = a\nbody\nCANCELLED\n",
+            "dep = a b\nbody\nCANCELLED\n",
+            "dep = a b\nbody\n",
+        ],
+        "body\n",
+    )
+    assert "**One side taken whole:** `f.txt`" in out, out
+    side = _side_block(out, 2)
+    assert "      -dep = a\n      +dep = a b\n" in side, out
+    assert "CANCELLED" not in side, out
+    assert "side commit 1" in side, out
+
+
+def test_a_dropped_net_change_still_reaches_the_reviewer(repo: Path):
+    """The other direction: work the merge really lost is in the evidence, even
+    when a later commit on that side undid something else."""
+    out = _taken_whole_from_main(
+        repo,
+        ["dep = a\nbody\nGUARD\nNOISE\n", "dep = a\nbody\nGUARD\n"],
+        "dep = z\nbody\n",
+    )
+    assert "**One side taken whole:** `f.txt`" in out, out
+    side = _side_block(out, 2)
+    assert "      +GUARD\n" in side, out
+    assert "NOISE" not in side, out
+
+
+def test_a_long_net_change_says_it_was_cut(repo: Path):
+    # A silent cut would read as the whole of what the merge dropped.
+    out = _taken_whole_from_main(
+        repo, ["dep = a\nbody\n" + "added line\n" * 1000], "dep = z\nbody\n"
+    )
+    side = _side_block(out, 2)
+    assert "more character(s) of this net change omitted)" in side, out
+    assert len(side) < 10_000
+
+
+def test_a_net_change_cannot_close_its_fence(repo: Path):
+    out = _taken_whole_from_main(
+        repo, ["dep = a\nbody\n````\nFORGED\n"], "dep = z\nbody\n"
+    )
+    block = out.partition("**Which side changed each file**")[2]
+    assert "\n`````\n" in block.partition("FORGED")[0], out
+    assert "\n`````\n" in block.partition("FORGED")[2], out
 
 
 @pytest.mark.parametrize(

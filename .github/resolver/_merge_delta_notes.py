@@ -8,6 +8,8 @@ Pure text: every function takes the diff, the reference blobs and the counts it 
 import re
 import sys
 from pathlib import Path
+from textwrap import indent
+from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "auto-resolve"))
 # pylint: disable=wrong-import-position  # must follow the sys.path insert above
@@ -28,6 +30,22 @@ def safe_path(path: str) -> str:
     """A path fit for a note OUTSIDE a diff fence: whitespace collapsed and
     backticks stripped so it can't break the line or its span."""
     return re.sub(r"\s", " ", path).replace("`", "'")
+
+
+def unreadable_section(sha: str, why: str) -> str:
+    """The section for a merge whose resolution could not be read here. It is
+    never empty: an empty section means the resolution matches the mechanical
+    merge, and this one was not compared at all."""
+    reason = " ".join(why.split())
+    return (
+        f"\n<details><summary><code>{sha[:12]}</code> UNREADABLE: git could not "
+        "fetch an object this merge needs</summary>\n\n"
+        "**This merge's resolution was NOT reviewed.** The checkout lacks an "
+        "object `git show --remerge-diff` reads, and the server would not send "
+        "it. Read this merge in a full clone with "
+        f"`git show --remerge-diff {sha}`.\n\n"
+        f"git said: `{reason.replace('`', chr(39))}`\n\n</details>\n"
+    )
 
 
 def conflict_notice_note(notices: list[str]) -> list[str]:
@@ -136,10 +154,62 @@ def whole_file_annotations(
                 "No later merge surfaces "
                 "that: the dropped side's copy has not moved since, so git takes "
                 "the edited side and reports no conflict. Judge the drop as a "
-                "whole file." + _restored_clause(restored.get(path), take),
+                "whole file, from the net change listed for that side in "
+                "the 'Which side changed each file' block."
+                + _restored_clause(restored.get(path), take),
                 "",
             ]
     return out
+
+
+# Per side, per file. The notice says what the cap cut, so a long change never
+# reads as a short one.
+_NET_DIFF_MAX_CHARS = 4000
+
+
+class SideChange(NamedTuple):
+    """One parent's change to one file since the merge base: the parent, its net
+    diff, and the commits behind it."""
+
+    tip: str
+    net_diff: str
+    commits: str
+
+    def text(self) -> str:
+        """The net change, then the commits. The commits alone mislead: one that
+        a later commit undid still appears in the list."""
+        if not self.net_diff and not self.commits:
+            return "(untouched on this side)"
+        net = self.net_diff.rstrip("\n") or "(none: equal to the merge base)"
+        omitted = len(net) - _NET_DIFF_MAX_CHARS
+        if omitted > 0:
+            net = (
+                f"{net[:_NET_DIFF_MAX_CHARS]}\n"
+                f"(…{omitted} more character(s) of this net change omitted)"
+            )
+        # Backticks scrubbed: commit subjects are PR-author text in a fence.
+        commits = self.commits.replace("`", "'") or "(none)"
+        return f"net change:\n{indent(net, '  ')}\ncommits:\n{indent(commits, '  ')}"
+
+
+def side_changes_block(base: str, sides: dict[str, list[SideChange]]) -> str:
+    """Each parent's change to each file of `sides`: a file only one side changed
+    is the ordinary case, a hunk neither side's change explains is the evil-merge
+    signal. Fenced, since every line of it is PR-author text."""
+    rows = [
+        f"{path}\n"
+        + "\n".join(
+            f"  parent {number}: {change.tip[:12]}\n{indent(change.text(), '    ')}"
+            for number, change in enumerate(changes, 1)
+        )
+        for path, changes in sorted(sides.items())
+    ]
+    text = "\n\n".join(rows)
+    edge = fence(text)
+    return (
+        "\n**Which side changed each file** (net change and commits since the "
+        f"parents' merge-base `{base[:12]}`):\n\n{edge}\n{text}\n{edge}\n"
+    )
 
 
 def scope(kept: str, dropped: int, total: int, safe: str) -> str:

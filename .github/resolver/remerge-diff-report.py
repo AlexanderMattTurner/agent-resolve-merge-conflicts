@@ -83,6 +83,7 @@ from _merge_delta_notes import (  # noqa: E402
     CARRIAGE_DERIVED,
     CARRIAGE_RETIRED,
     RETIRED_HUNK_CAVEAT,
+    SideChange,
     carried_deletion_note,
     collision_note,
     conflict_notice_note,
@@ -93,6 +94,8 @@ from _merge_delta_notes import (  # noqa: E402
     safe_path,
     scope,
     shared_lock_entry_note,
+    side_changes_block,
+    unreadable_section,
     whole_file_annotations,
 )
 
@@ -129,13 +132,15 @@ class MergeObjectsUnavailable(SystemExit):
     with git's own message."""
 
 
-def _capture(*command: str) -> str:
+def _capture(*command: str, errors: str = "strict") -> str:
     """`command`'s stdout, or a SystemExit naming the command, its exit status
     and its own stderr. Not `check=True`, whose CalledProcessError message
     discards the subprocess's stderr. The refused-object failure raises the
     `MergeObjectsUnavailable` subclass, which `main` reports per merge.
     """
-    res = subprocess.run(command, capture_output=True, text=True, check=False)
+    res = subprocess.run(
+        command, capture_output=True, text=True, errors=errors, check=False
+    )
     if res.returncode != 0:
         refused = any(phrase in res.stderr for phrase in _OBJECT_REFUSED)
         raise (MergeObjectsUnavailable if refused else SystemExit)(
@@ -143,22 +148,6 @@ def _capture(*command: str) -> str:
             f"{res.stderr.strip() or '<no stderr>'}"
         )
     return res.stdout
-
-
-def _unreadable_section(sha: str, why: str) -> str:
-    """The section for a merge whose resolution could not be read here. It is
-    never empty: an empty section means the resolution matches the mechanical
-    merge, and this one was not compared at all."""
-    reason = " ".join(why.split())
-    return (
-        f"\n<details><summary><code>{sha[:12]}</code> UNREADABLE: git could not "
-        "fetch an object this merge needs</summary>\n\n"
-        "**This merge's resolution was NOT reviewed.** The checkout lacks an "
-        "object `git show --remerge-diff` reads, and the server would not send "
-        "it. Read this merge in a full clone with "
-        f"`git show --remerge-diff {sha}`.\n\n"
-        f"git said: `{reason.replace('`', chr(39))}`\n\n</details>\n"
-    )
 
 
 def _git(*args: str) -> str:
@@ -198,29 +187,27 @@ def _side_log(mb: str, tip: str, path: str) -> str:
     )
 
 
-def _provenance(parents: list[str], files: list[str]) -> str:
-    """Which parent of the merge changed each file the resolution touched: a
-    file only one side touched is the ordinary case, a hunk no side's commits
-    explain is the evil-merge signal."""
-    mb = _git("merge-base", "--octopus", *parents).strip()
-    rows = []
-    for path in sorted(files):
-        sides = []
-        for number, tip in enumerate(parents, 1):
-            log = _side_log(mb, tip, path)
-            # Backticks scrubbed: commit subjects are PR-author text in a fence.
-            body = log.replace("`", "'") if log else "(untouched on this side)"
-            sides.append(
-                f"  parent {number}:\n"
-                + "\n".join(f"    {ln}" for ln in body.split("\n"))
-            )
-        rows.append(f"{path}\n" + "\n".join(sides))
-    text = "\n\n".join(rows)
-    edge = fence(text)
-    return (
-        "\n**Which side changed each file** (commits since the parents' "
-        f"merge-base `{mb[:12]}`):\n\n{edge}\n{text}\n{edge}\n"
+def _side_net_diff(mb: str, tip: str, path: str) -> str:
+    """What one side's `path` differs by from the merge base. Undecodable bytes
+    are replaced, not raised."""
+    return _capture(
+        *("git", "diff", "--no-color", "--no-ext-diff", "--no-textconv"),
+        *(mb, tip, "--", f":(literal){path}"),
+        errors="replace",
     )
+
+
+def _provenance(parents: list[str], files: list[str]) -> str:
+    """What each parent of the merge changed in each of `files`."""
+    mb = _git("merge-base", "--octopus", *parents).strip()
+    sides = {
+        path: [
+            SideChange(tip, _side_net_diff(mb, tip, path), _side_log(mb, tip, path))
+            for tip in parents
+        ]
+        for path in files
+    }
+    return side_changes_block(mb, sides)
 
 
 @cache
@@ -1061,13 +1048,16 @@ def _section(sha: str, head: str | None, base: str | None = None) -> str:
         size = f"{lines}-line delta"
         edge = fence(diff)
         parts.append(f"{edge}diff\n{diff.rstrip()}\n{edge}")
-        # shown_paths is exactly the set the fence above renders.
-        parts.append(_provenance(parents[1:], shown_paths))
-        parts.append("")
     elif notices or fold_conflicts:
         size = "no hunk to judge; git could not merge the paths named above"
     else:
         size = "no hunk to judge; one side's file was taken whole"
+    # shown_paths is exactly the set the diff fence renders. A dropped side's
+    # change is in no hunk, so its paths need this block even with no diff.
+    dropped_paths = set(taken_whole_paths) - set(annotated)
+    evidence_paths = sorted(dropped_paths.union(shown_paths if diff.strip() else ()))
+    if evidence_paths:
+        parts += [_provenance(parents[1:], evidence_paths), ""]
     body = "\n".join(parts)
     return (
         f"\n<details><summary><code>{sha[:12]}</code> {subject} "
@@ -1091,7 +1081,7 @@ def _section_or_unreadable(
         if not tolerate:
             raise
         print(f"remerge-diff-report: {sha} unreadable: {failure}", file=sys.stderr)
-        return _unreadable_section(sha, str(failure))
+        return unreadable_section(sha, str(failure))
 
 
 def main() -> None:
