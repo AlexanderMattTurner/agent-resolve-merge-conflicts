@@ -15,6 +15,11 @@ tag (`v1`) to the same commit, and folds the pending fragments into a new dated
 
 ## Unreleased
 
+## [1.48.14] - 2026-12-26
+
+- fix(template-sync): pass the first fallback login a repo has set
+- chore(release): pin the caller and README at v1.48.13 [skip ci]
+
 ## [1.48.13] - 2026-12-24
 
 ### Fixed
