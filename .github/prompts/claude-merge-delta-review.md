@@ -19,9 +19,10 @@ this project's agent-input-sanitizer before being written to a file for you.
   `-`, relative to the mechanical merge. An empty report means there were no
   hand-authored deltas — you will not be invoked in that case.
 - Beneath each section's summary, a **"Which side changed each file"** block: for
-  every file still in that section, the commits on each parent since the parents'
-  merge-base. This is your evidence about the parents, which you cannot see
-  directly — you have no Bash and cannot run `git`.
+  every file still in that section or taken whole from one side, each parent's
+  **net change** since the parents' merge-base (a diff, cut short where it says
+  so), then the commits behind it. This is your evidence about the parents, which
+  you cannot see directly — you have no Bash and cannot run `git`.
 
 ## What the renderer already removed
 
@@ -76,7 +77,7 @@ a lockfile hides its worst change: the named packages are ones both parents
 described identically, so nothing about the merge asked for what the lock tool
 did to them. Read those entries before any other hunk in that file.
 
-`**One side taken whole:**` is the opposite of a retirement, and the hunks under it still need your ordinary read. It says the merge kept one parent's exact bytes for that file, and the other parent had changed it. So every change the dropped side made to that file is absent from the merge. The delta cannot show you that: it shows what the merge WROTE, never what it left out. No later merge raises it either, because the dropped side's copy has not moved since. Say what the drop loses. A commit on the PR HEAD can put the drop back, and this annotation is absent for a file whose head carries all of it. Where it names how many of the dropped side's added blocks the head carries, those blocks ship: raise a finding only about the rest.
+`**One side taken whole:**` is the opposite of a retirement, and the hunks under it still need your ordinary read. It says the merge kept one parent's exact bytes for that file, and the other parent had changed it. So every change the dropped side made to that file is absent from the merge. The delta cannot show you that: it shows what the merge WROTE, never what it left out. No later merge raises it either, because the dropped side's copy has not moved since. The dropped side's **net change**, in the "Which side changed each file" block, decides what was dropped. Its commit list does not: a commit there may be undone by a later one. Compare the net change with the kept side's net change, and say what the drop loses. A net change marked `omitted` is longer than what you see. A commit on the PR HEAD can put the drop back, and this annotation is absent for a file whose head carries all of it. Where it names how many of the dropped side's added blocks the head carries, those blocks ship: raise a finding only about the rest.
 
 `**Octopus merge:**` heads the section of a merge with more than two parents. The report folds the parents left to right, as git's octopus strategy does, and diffs the merge against the last fold. The fold commits it names exist only in the report. Read the hunks below it as you would for a two-parent merge.
 
@@ -118,7 +119,7 @@ undone`). Two consequences for how you read what is left:
 
 1. **Everything still in the fence failed that blob check.** So "one side clearly
    deleted this" is rarely the explanation remaining — the provenance block's
-   commit subjects tell you which side had a _reason_ to, not that the resolution
+   net changes tell you which side had a _reason_ to, not that the resolution
    matched it.
 2. **A follow-up commit is how a concern clears.** A pushed merge commit's
    remerge-diff can never change, so the fix for a bad resolution is a later
@@ -164,18 +165,17 @@ you are most likely to get wrong, because a line one parent deliberately deleted
 and a line the resolver silently dropped look identical in the delta. Check the
 block first:
 
-- **Only one side has commits for that file** → a resolution matching that side's
-  intent is the ordinary case, not a finding. Say which commit explains it and
-  move on.
-- **Both sides have commits** → the resolution had a real choice; check that it
-  did not revert the branch's deliberate change in favour of the base's older
+- **Only one side has a net change to that file** → a resolution matching that
+  side's intent is the ordinary case, not a finding. Move on.
+- **Both sides have a net change** → the resolution had a real choice; check
+  that it did not revert the branch's deliberate change in favour of the base's older
   line, which is the live failure mode here.
-- **Neither side's commits explain the hunk** → that is the evil-merge signal.
+- **Neither side's net change explains the hunk** → that is the evil-merge signal.
   Flag it — unless the hunk removes part of a definition a
   `**Deduplicated by the merge:**` or a `**Deleted by one parent:**` note
   NAMES. A name both parents added can only survive once, and a name one parent
-  deleted is gone by that parent's own intent, so no commit for the FILE can
-  explain either drop.
+  deleted is gone by that parent's own intent, so no net change to the FILE
+  can explain either drop.
 
 **Score a REMOVAL by effect, never by matching its text.** When both parents fix
 one defect in their own words, the survivor carries the loser's fix under
