@@ -27,7 +27,6 @@ PRE_COMMIT_VERSION=4.6.1
 # same tag as the artifact is re-published by anyone who can re-tag that release,
 # so it proves the download was not corrupted in transit and says nothing about
 # the release being the one we reviewed.
-<<<<<<< local
 # The second digest is the extracted BINARY, and it is what the already-done skip
 # checks. Without it the skip would certify the destination on the binary's own
 # `--version` output, so a swapped file that prints the right string would be
@@ -42,15 +41,8 @@ MERGIRAF_SHA256_bin_linux_amd64=2312337d88d152900832e325a3662cfadde5ae310c6fb2d0
 # because an unverified download would execute whoever re-tagged the release.
 TLA2TOOLS_VERSION=v1.7.4
 TLA2TOOLS_SHA256=936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
-||||||| base
-MERGIRAF_VERSION=v0.18.0
-MERGIRAF_SHA256_linux_amd64=4de0986ff9155411dd105958b94362056d0055025db75369eddd3ecd25334cd2
-=======
-MERGIRAF_VERSION=v0.18.0
-MERGIRAF_SHA256_linux_amd64=4de0986ff9155411dd105958b94362056d0055025db75369eddd3ecd25334cd2
 
 # PyYAML for the workflow Python that reads YAML (resolver-ref.py, template-sync.sh's SYNC_PATHS
 # reader). run-with-pyyaml.sh installs it through uv at this pin, so no step relies on the runner
 # image shipping it.
 PYYAML_VERSION=6.0.3
->>>>>>> template
