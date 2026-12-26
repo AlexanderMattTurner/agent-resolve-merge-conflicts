@@ -19,6 +19,11 @@ minimumReleaseAge: 4320
 minimumReleaseAgeExclude:
   - agent-control-plane-core
 
+# tree-sitter-bash ships a native addon AND tree-sitter-bash.wasm. The hooks load
+# only the wasm through web-tree-sitter, so its native build never runs.
+allowBuilds:
+  tree-sitter-bash: false
+
 # Force smol-toml past the DoS vulnerability fixed in 1.7.1 (GHSA-7w5x-hrqm-74c2).
 # markdownlint-cli2 pins 1.7.0; remove this override once it bumps its own dep.
 overrides:
