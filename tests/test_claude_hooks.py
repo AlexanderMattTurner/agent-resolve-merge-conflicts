@@ -18,6 +18,7 @@ SAFE_LAUNCH = REPO_ROOT / ".claude" / "hooks" / "safe-launch.sh"
 PRE_PUSH_CHECK = REPO_ROOT / ".claude" / "hooks" / "pre-push-check.sh"
 LIB_CHECKS = REPO_ROOT / ".claude" / "hooks" / "lib-checks.sh"
 SCRIPT_CONFIGURED = REPO_ROOT / ".github" / "scripts" / "script-configured.sh"
+RUFF_WRAPPER = REPO_ROOT / ".hooks" / "ruff.sh"
 
 
 def _run_parser_raw(
@@ -340,6 +341,36 @@ def test_gh_repo_extraction(
         assert sourced.stdout == expected
 
 
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"tool_name": "Write", "tool_input": {"file_path": "/p/.hooks/x\n/../../t"}},
+        {"tool_name": "Write", "tool_input": {"file_path": "/p/.hooks/x\r/../t"}},
+        {"tool_name": "Write\nBash", "tool_input": {"file_path": "/p/.hooks/x"}},
+    ],
+    ids=["newline-path", "carriage-return-path", "newline-name"],
+)
+def test_safe_launch_parse_refuses_a_line_break(payload: dict) -> None:
+    """safe-launch reads the two values by line, so a value holding a line break
+    would become a field of its own. Such a payload must print nothing."""
+    result = _run_parser_raw(json.dumps(payload))
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == ""
+
+
+@pytest.mark.parametrize(
+    "tool_input",
+    [{"file_path": 5}, {"file_path": ["/p/.hooks/x"]}, {"edits": "x"}, "not-a-dict"],
+    ids=["int-path", "list-path", "string-edits", "string-input"],
+)
+def test_safe_launch_parse_ignores_a_non_string_path(tool_input: object) -> None:
+    result = _run_parser_raw(
+        json.dumps({"tool_name": "Write", "tool_input": tool_input})
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "Write\n\n"
+
+
 @pytest.fixture
 def safe_launch_sandbox(tmp_path: Path) -> Path:
     """Project dir containing a copy of safe-launch.sh under .claude/hooks/,
@@ -396,6 +427,25 @@ def test_safe_launch_degraded_path_blocks_symlink_escape(
     assert "allowing self-repair edit" not in result.stderr
 
 
+def test_safe_launch_degraded_path_asks_on_a_newline_split_path(
+    safe_launch_sandbox: Path,
+) -> None:
+    """The first line of this path sits under .claude/hooks/; the second climbs
+    out of the project. Line-based reading saw only the first and allowed the
+    write, so the payload must reach the "ask" default instead."""
+    hooks = safe_launch_sandbox / ".claude" / "hooks"
+    result = _run_safe_launch(
+        safe_launch_sandbox,
+        {
+            "tool_name": "Write",
+            "tool_input": {"file_path": f"{hooks}/x\n/../../../target"},
+        },
+    )
+    assert result.returncode == 0, result.stderr
+    assert '"permissionDecision":"ask"' in result.stdout
+    assert "allowing self-repair edit" not in result.stderr
+
+
 def test_safe_launch_degraded_path_allows_real_self_repair(
     safe_launch_sandbox: Path,
 ) -> None:
@@ -416,22 +466,11 @@ def test_safe_launch_degraded_path_allows_real_self_repair(
 
 @pytest.fixture
 def pre_push_sandbox(tmp_path: Path) -> Path:
-    """Project dir laid out the way template-sync installs the hooks.
-
-    That means the .github/scripts sibling as well as .claude/hooks: lib-checks.sh
-    reads its script-configured predicate from there, and the two directories ship
-    together.
-    """
-    hooks_dir = tmp_path / ".claude" / "hooks"
-    hooks_dir.mkdir(parents=True)
-    scripts_dir = tmp_path / ".github" / "scripts"
-    scripts_dir.mkdir(parents=True)
-    for src, parent in (
-        (PRE_PUSH_CHECK, hooks_dir),
-        (LIB_CHECKS, hooks_dir),
-        (SCRIPT_CONFIGURED, scripts_dir),
-    ):
-        dst = parent / src.name
+    """Project dir containing pre-push-check.sh, lib-checks.sh, the
+    script-configured.sh predicate it calls, and the .hooks/ruff.sh wrapper."""
+    for src in (PRE_PUSH_CHECK, LIB_CHECKS, SCRIPT_CONFIGURED, RUFF_WRAPPER):
+        dst = tmp_path / src.relative_to(REPO_ROOT)
+        dst.parent.mkdir(parents=True, exist_ok=True)
         dst.write_bytes(src.read_bytes())
         dst.chmod(0o755)
     return tmp_path
@@ -523,6 +562,58 @@ def test_pre_push_check_runs_ruff_when_available(
     result = _run_pre_push_check(pre_push_sandbox, path)
     assert result.returncode == 0, result.stderr
     assert marker.read_text(encoding="utf-8").splitlines() == ["check", "."]
+
+
+RUFF_PIN_CONFIG = (
+    "repos:\n"
+    "  - repo: https://github.com/pre-commit/pre-commit-hooks\n"
+    "    rev: v6.0.0\n"
+    "  - repo: https://github.com/astral-sh/ruff-pre-commit\n"
+    '    rev: "v0.14.5"\n'
+    "  - repo: https://github.com/example/after\n"
+    "    rev: v9.9.9\n"
+)
+NO_RUFF_CONFIG = "repos:\n  - repo: https://github.com/example/other\n    rev: v1.0.0\n"
+
+
+@pytest.mark.parametrize(
+    ("config", "lockfile", "tools", "expected"),
+    [
+        (RUFF_PIN_CONFIG, False, ("uvx", "uv", "ruff"), ("uvx", "ruff@0.14.5 check .")),
+        (RUFF_PIN_CONFIG, True, ("uv", "ruff"), ("uv", "run ruff check .")),
+        (NO_RUFF_CONFIG, True, ("uvx", "uv", "ruff"), ("uv", "run ruff check .")),
+        (None, False, ("uvx", "uv", "ruff"), ("ruff", "check .")),
+    ],
+    ids=["pinned", "pinned-no-uvx", "no-ruff-entry-locked", "no-config"],
+)
+def test_pre_push_check_picks_the_pinned_ruff_first(
+    pre_push_sandbox: Path,
+    config: str | None,
+    lockfile: bool,
+    tools: tuple[str, ...],
+    expected: tuple[str, str],
+) -> None:
+    """A PATH ruff of another version enables other default rules, so it reds a
+    tree CI passes. The pre-commit pin wins (read from the ruff entry, never a
+    neighbour's rev), then the locked `uv run ruff`, then the PATH ruff."""
+    (pre_push_sandbox / "pyproject.toml").write_text("", encoding="utf-8")
+    if config is not None:
+        (pre_push_sandbox / ".pre-commit-config.yaml").write_text(
+            config, encoding="utf-8"
+        )
+    if lockfile:
+        (pre_push_sandbox / "uv.lock").write_text("", encoding="utf-8")
+    path = _minimal_path(pre_push_sandbox)
+    log = pre_push_sandbox / "tool-calls.txt"
+    for tool in tools:
+        script = Path(path) / tool
+        script.write_text(
+            f'#!/bin/bash\necho "{tool} $*" >> "{log}"\n', encoding="utf-8"
+        )
+        script.chmod(0o755)
+    result = _run_pre_push_check(pre_push_sandbox, path)
+    assert result.returncode == 0, result.stderr
+    assert log.read_text(encoding="utf-8").splitlines() == [" ".join(expected)]
 
 
 def test_preserves_pre_set_gh_repo(sandbox: Path) -> None:

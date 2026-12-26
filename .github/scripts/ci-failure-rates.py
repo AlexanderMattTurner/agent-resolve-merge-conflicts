@@ -61,9 +61,11 @@ from urllib.parse import quote
 Getter = Callable[[str], dict]
 
 # Conclusions that count toward the denominator (the job produced a verdict).
-COUNTED = frozenset({"success", "failure", "timed_out"})
+COUNTED = frozenset(
+    {"success", "failure", "timed_out", "action_required", "startup_failure"}
+)
 # Conclusions that count as a failure (subset of COUNTED).
-FAILED = frozenset({"failure", "timed_out"})
+FAILED = frozenset({"failure", "timed_out", "action_required", "startup_failure"})
 
 API_ROOT = "https://api.github.com"
 # GitHub caps `per_page` at 100 for both the runs and the jobs endpoints, so a
@@ -101,11 +103,6 @@ def build_report(
             continue
         name = rec.get("name", "")
         runs[name] += 1
-        # allow-conclusion-subset: `action_required` and `startup_failure` are
-        # excluded above by `conclusion not in COUNTED`, same as `cancelled`
-        # and `skipped` — neither job ran to a verdict, so neither is evidence
-        # the check is flaky. The Jobs API never even rows a `startup_failure`:
-        # GitHub rejected the run before any job existed to fetch.
         if conclusion in FAILED:
             failures[name] += 1
 
@@ -292,15 +289,10 @@ def fetch_job_records(
         fetch = _default_fetch
 
     runs = _run_summaries(repo, fetch, branch=branch, max_runs=max_runs)
-    # A run that dies before any job starts — a caller granting fewer permissions
-    # than the reusable workflow it calls, an unresolvable `uses:`, invalid YAML —
-    # reports `startup_failure` and lists ZERO jobs. Aggregating by job name alone
-    # therefore drops it, and a workflow that never starts reads as no failures at
-    # all. Count the run itself, and skip the jobs call that can only come back
-    # empty. The key is the WORKFLOW name plus a suffix, because every other row
-    # is keyed by JOB name: a successful run of the same workflow contributes
-    # `hook-lifecycle`, never `Hook lifecycle`, so keying on the bare workflow
-    # name would build a denominator that no success can ever reach.
+    # A run that dies before any job starts reports `startup_failure` and lists
+    # ZERO jobs, so aggregating by job name alone drops it. Count the run itself
+    # and skip its jobs call. The key takes a suffix because every other row is
+    # keyed by JOB name: no successful run would ever add to a bare workflow name.
     startup_failures = [
         {
             "name": f"{run.get('name', '')} (workflow startup)",
