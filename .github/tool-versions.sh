@@ -35,6 +35,11 @@ MERGIRAF_VERSION=v0.20.0
 MERGIRAF_SHA256_linux_amd64=4341127da8d1da29eced669fbacc1e5d6e530115098de0b82cc9dc551a1acf37
 MERGIRAF_SHA256_bin_linux_amd64=2312337d88d152900832e325a3662cfadde5ae310c6fb2d0e2ca2892727bed46
 
+# PyYAML for the workflow Python that reads YAML (resolver-ref.py, template-sync.sh's SYNC_PATHS
+# reader). run-with-pyyaml.sh installs it through uv at this pin, so no step relies on the runner
+# image shipping it.
+PYYAML_VERSION=6.0.3
+
 # tla2tools carries TLC, the model checker that runs docs/tla/*.cfg in CI.
 # install-tla2tools.sh downloads the pinned release jar and sha256-verifies it
 # before any JVM reads it: the digest here is the anchor, not the release page,
